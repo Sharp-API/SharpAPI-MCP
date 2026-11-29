@@ -2,6 +2,15 @@
 
 What changed in each release of `@sharp-api/mcp-server`, newest first.
 
+## 0.2.1 (2026-11-29)
+
+No change to what the server does. The text each tool shows the model is corrected, and the server is listed in the official MCP Registry.
+
+- `get_ev` names the field `fair_probability`, the name the API sends. It said `fairProbability`.
+- The `market` argument of `get_odds` gives real market ids as examples: `point_spread` and `total_points`, not `spread` and `total`.
+- The `live` argument of `list_events`, `get_odds`, `get_odds_delta` and `find_low_hold` says "live" instead of "in play".
+- Listed in the official MCP Registry as `io.github.Sharp-API/sharpapi-mcp`, with both ways to connect: this package over stdio and the hosted server at `https://mcp.sharpapi.io/mcp`.
+
 ## 0.2.0 (2026-11-22)
 
 **Needs Node.js 20 or later.** 0.1.x supported Node.js 18; the MCP SDK this version is built on requires 20.
