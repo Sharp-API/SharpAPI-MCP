@@ -103,6 +103,8 @@ jobs:
       MCP_PUBLISHER_VERSION: v1.8.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       - name: Download and verify mcp-publisher
         run: |
@@ -118,7 +120,80 @@ jobs:
             "$archive"
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
+      # Wait before logging in so the short-lived GitHub OIDC token is minted
+      # right before publishing. npm processes newly published versions
+      # asynchronously (v0.2.1 took ~96s to appear); querying the version
+      # document confirms both visibility and the expected mcpName.
+      - name: Wait for npm version to appear
+        run: |
+          set -euo pipefail
+          pkg=$(jq -er '.packages[0].identifier | select(type == "string" and length > 0)' server.json)
+          ver=$(jq -er '.packages[0].version | select(type == "string" and length > 0)' server.json)
+          expected_mcp=$(jq -er '.name | select(type == "string" and length > 0)' server.json)
+          pkg_uri=$(jq -nr --arg s "$pkg" '$s | @uri')
+          ver_uri=$(jq -nr --arg s "$ver" '$s | @uri')
+          url="https://registry.npmjs.org/${pkg_uri}/${ver_uri}"
+
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+
+          max_attempts=30
+          delay_seconds=10
+          last_status="none"
+          for attempt in $(seq 1 "$max_attempts"); do
+            : > "$body"
+            if ! status=$(curl --silent --show-error --max-time 15 \
+              -H 'Cache-Control: no-cache' \
+              --output "$body" --write-out '%{http_code}' "$url"); then
+              status="curl-error"
+            fi
+            last_status="$status"
+            if [ "$status" = "200" ]; then
+              got_ver=$(jq -r '.version // empty' "$body" 2>/dev/null || true)
+              got_mcp=$(jq -r '.mcpName // empty' "$body" 2>/dev/null || true)
+              if [ "$got_ver" = "$ver" ] && [ "$got_mcp" = "$expected_mcp" ]; then
+                echo "npm serves ${pkg}@${ver} with mcpName=${got_mcp} (attempt ${attempt}/${max_attempts})."
+                exit 0
+              fi
+              echo "Attempt ${attempt}/${max_attempts}: HTTP 200 but metadata mismatch (version=${got_ver:-<empty>}, mcpName=${got_mcp:-<empty>})."
+            else
+              echo "Attempt ${attempt}/${max_attempts}: ${pkg}@${ver} not visible yet (status: ${status})."
+            fi
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              sleep "$delay_seconds"
+            fi
+          done
+          echo "::error::Timed out waiting for ${pkg}@${ver} with mcpName=${expected_mcp} on npm (last status: ${last_status})."
+          exit 1
       - name: Sign in to the MCP Registry
         run: ./mcp-publisher login github-oidc
+      # Even after npm serves the version here, the MCP Registry's own edge
+      # fetch can briefly return 404 for the new version. Retry only that
+      # propagation 404 or transient 5xx responses; fail fast on any other 4xx.
       - name: Publish server.json
-        run: ./mcp-publisher publish
+        run: |
+          set -euo pipefail
+          max_attempts=6
+          delay_seconds=15
+          for attempt in $(seq 1 "$max_attempts"); do
+            if out=$(./mcp-publisher publish 2>&1); then
+              printf '%s\n' "$out"
+              exit 0
+            fi
+            printf '%s\n' "$out" >&2
+            case "$out" in
+              *"was not found (status: 404)"*|*"server returned status 5"*)
+                if [ "$attempt" -lt "$max_attempts" ]; then
+                  echo "Attempt ${attempt}/${max_attempts} hit transient propagation/registry error; retrying in ${delay_seconds}s..." >&2
+                  sleep "$delay_seconds"
+                  continue
+                fi
+                ;;
+              *)
+                echo "Attempt ${attempt}/${max_attempts} failed with non-retryable error." >&2
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::Failed to publish server.json after ${max_attempts} attempts."
+          exit 1
