@@ -14,9 +14,10 @@ import { closingForMarkets, comparisonForMarkets, deltaWithoutRemoved, fitResult
 import { makeRedactor } from './redact.js'
 
 export const SERVER_NAME = 'sharpapi'
+export const SERVER_TITLE = 'SharpAPI'
 // Keep equal to package.json's version, so a client reports the release it is
 // actually running. tests/handshake.mjs checks it.
-export const VERSION = '0.2.1'
+export const VERSION = '0.3.0'
 export const DEFAULT_BASE_URL = 'https://api.sharpapi.io'
 
 /**
@@ -103,7 +104,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   }
 
   const server = new McpServer(
-    { name: SERVER_NAME, version: VERSION },
+    { name: SERVER_NAME, title: SERVER_TITLE, version: VERSION },
     {
       // No change notifications: the list is fixed per release, so a
       // `subscriptions/listen` stream has nothing to wait for.
@@ -113,7 +114,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   )
 
   server.registerTool(
-    'list_sports',
+    'get_sports',
     {
       description: 'List the sports SharpAPI covers, with live and upcoming event counts for each. Call this first to discover valid sport ids for the other tools.',
       annotations: READ_ONLY,
@@ -122,7 +123,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   )
 
   server.registerTool(
-    'list_sportsbooks',
+    'get_sportsbooks',
     {
       description: 'List the sportsbooks SharpAPI normalizes, with their ids. Use the returned ids for the `sportsbook` argument elsewhere. Which books a key can actually read depends on its plan: the free tier serves DraftKings and FanDuel only.',
       annotations: READ_ONLY,
@@ -131,11 +132,11 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   )
 
   server.registerTool(
-    'list_events',
+    'get_events',
     {
       description: 'List events (games) with ids, start times and teams. Use this to find an event id before fetching odds for it.',
       inputSchema: z.object({
-        sport: z.string().optional().describe('Sport id from list_sports, e.g. "baseball"'),
+        sport: z.string().optional().describe('Sport id from get_sports, e.g. "baseball"'),
         league: z.string().optional().describe('League id, e.g. "mlb"'),
         live: z.boolean().optional().describe('Only live events'),
         date: z.string().optional().describe('ISO date, e.g. "2026-09-08"'),
@@ -151,9 +152,9 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
     {
       description: 'Get normalized odds across sportsbooks. Returns American and decimal prices plus implied probability, one row per book/market/selection, so prices are directly comparable between books. Results are paginated at 50 rows by default; pass the cursor from pagination.next_cursor to fetch the next page when pagination.has_more is true.',
       inputSchema: z.object({
-        sport: z.string().optional().describe('Sport id from list_sports'),
+        sport: z.string().optional().describe('Sport id from get_sports'),
         league: z.string().optional(),
-        event: z.string().optional().describe('Event id from list_events'),
+        event: z.string().optional().describe('Event id from get_events'),
         sportsbook: z.string().optional().describe('Restrict to one book id'),
         market: z.string().optional().describe('Market id from get_markets, e.g. "moneyline", "point_spread", "total_points"'),
         live: z.boolean().optional().describe('Only live markets'),
@@ -183,7 +184,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   )
 
   server.registerTool(
-    'get_arbitrage',
+    'find_arbitrage',
     {
       description: 'Find cross-book arbitrage opportunities: sets of prices whose combined implied probability is under 100%, so backing every outcome locks a margin. Requires a Hobby plan or above.',
       inputSchema: z.object({
@@ -198,7 +199,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   )
 
   server.registerTool(
-    'get_ev',
+    'find_ev_opportunities',
     {
       description: 'Find positive expected value (+EV) bets: prices that beat the fair probability implied by the wider market. Each opportunity carries a fair_probability field, which is the de-vigged number. Requires a Pro plan or above.',
       inputSchema: z.object({
@@ -214,7 +215,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   )
 
   server.registerTool(
-    'get_middles',
+    'find_middles',
     {
       description: 'Find middle opportunities: two prices on opposite sides with a gap where both bets can win. Sorted by quality unless told otherwise. Requires a Pro plan or above.',
       inputSchema: z.object({
@@ -233,10 +234,10 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   server.registerTool(
     'get_event_odds',
     {
-      description: 'Get the odds for one event across every covered sportsbook, in one call with no pagination. A busy event holds thousands of rows, so pass sportsbook to read one book: an answer over about 100 kB is cut to its first rows and carries a `truncated` note with the full row count. To read one market, or to page through every row, use get_odds with event, market and cursor. Use list_events to find event ids.',
+      description: 'Get the odds for one event across every covered sportsbook, in one call with no pagination. A busy event holds thousands of rows, so pass sportsbook to read one book: an answer over about 100 kB is cut to its first rows and carries a `truncated` note with the full row count. To read one market, or to page through every row, use get_odds with event, market and cursor. Use get_events to find event ids.',
       inputSchema: z.object({
-        event_id: z.string().describe('Event id from list_events, e.g. "nfl_chiefs_ravens_2026-01-18_a4"'),
-        sportsbook: z.string().optional().describe('Restrict to one book id from list_sportsbooks'),
+        event_id: z.string().describe('Event id from get_events, e.g. "nfl_chiefs_ravens_2026-01-18_a4"'),
+        sportsbook: z.string().optional().describe('Restrict to one book id from get_sportsbooks'),
       }),
       annotations: READ_ONLY,
     },
@@ -252,10 +253,10 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
     {
       description: 'Get public betting splits: the share of bets (bets_pct) and of money (handle_pct) on each side of an event\'s spread, total and moneyline, per source. sportsbook "consensus" is the deduplicated row most events carry. Results are paginated, 20 rows by default; when pagination.has_more is true, pass pagination.next_offset back as offset to fetch the next page. Requires a Pro plan or above.',
       inputSchema: z.object({
-        sport: z.string().optional().describe('Sport id from list_sports, e.g. "basketball". Comma-separate for several.'),
+        sport: z.string().optional().describe('Sport id from get_sports, e.g. "basketball". Comma-separate for several.'),
         league: z.string().optional().describe('League id, e.g. "nfl", "ncaaf", "nba", "ncaab". Comma-separate for several.'),
-        sportsbook: z.string().optional().describe('Splits source: "consensus" or a book id from list_sportsbooks. Comma-separate for several.'),
-        event_id: z.string().optional().describe('Event id from list_events. Comma-separate for several.'),
+        sportsbook: z.string().optional().describe('Splits source: "consensus" or a book id from get_sportsbooks. Comma-separate for several.'),
+        event_id: z.string().optional().describe('Event id from get_events. Comma-separate for several.'),
         market: z.string().optional().describe('Only events carrying this market: "spread", "total" or "moneyline". Comma-separate for several.'),
         // The API caps a page at 200 rows (it clamps anything larger).
         limit: z.number().int().positive().max(200).optional().describe('Rows per page, default 20, max 200'),
@@ -271,7 +272,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
     {
       description: 'List leagues with their ids, sport and event counts. Pass sport to list one sport: without it the list covers every sport and runs to several hundred leagues. Use the returned ids for the `league` argument elsewhere.',
       inputSchema: z.object({
-        sport: z.string().optional().describe('Sport id from list_sports, e.g. "football". Comma-separate for several.'),
+        sport: z.string().optional().describe('Sport id from get_sports, e.g. "football". Comma-separate for several.'),
       }),
       annotations: READ_ONLY,
     },
@@ -306,10 +307,10 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
       description: 'Get only the odds that changed since a timestamp, plus the odds removed since then: the incremental follow-up to a get_odds call, e.g. "which prices moved on tonight\'s NBA games in the last 5 minutes?". The API looks back 10 minutes at most. Results are paginated, 50 rows by default; when pagination.has_more is true, pass pagination.next_offset back as offset to fetch the next page. The list of removed odds is left out unless include_removed is true; removed_count says how many there were.',
       inputSchema: z.object({
         since: z.string().describe('ISO 8601 timestamp, e.g. "2026-05-06T19:30:00Z". Only odds changed after it are returned.'),
-        sport: z.string().optional().describe('Sport id from list_sports'),
+        sport: z.string().optional().describe('Sport id from get_sports'),
         league: z.string().optional(),
         sportsbook: z.string().optional().describe('Restrict to one book id'),
-        event_id: z.string().optional().describe('Event id from list_events'),
+        event_id: z.string().optional().describe('Event id from get_events'),
         market: z.string().optional().describe('Market id from get_markets, e.g. "moneyline"'),
         market_segment: z.string().optional().describe('Contest slice, e.g. "full_game", "1st_half". Comma-separate for several.'),
         live: z.boolean().optional().describe('Only live markets'),
@@ -328,9 +329,9 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
   server.registerTool(
     'compare_odds',
     {
-      description: 'Compare prices across sportsbooks for one event: one row per market, selection and line, listing each book\'s price side by side. Pass market to compare one market, e.g. "moneyline". An event carries thousands of rows across all its markets: an answer over about 100 kB is cut to its first rows and carries a `truncated` note with the full row count. Use list_events to find the event id.',
+      description: 'Compare prices across sportsbooks for one event: one row per market, selection and line, listing each book\'s price side by side. Pass market to compare one market, e.g. "moneyline". An event carries thousands of rows across all its markets: an answer over about 100 kB is cut to its first rows and carries a `truncated` note with the full row count. Use get_events to find the event id.',
       inputSchema: z.object({
-        event_id: z.string().describe('Event id from list_events'),
+        event_id: z.string().describe('Event id from get_events'),
         market: z.string().optional().describe('Market id from get_markets, e.g. "moneyline" or "point_spread". Comma-separate for several. Matched whole against each row\'s market_type; when nothing matches, the answer lists the ids the event does carry as available_markets.'),
         market_segment: z.string().optional().describe('Contest slice, e.g. "full_game", "1st_half". Comma-separate for several.'),
       }),
@@ -350,8 +351,8 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
     {
       description: 'Get the closing lines captured for an event: each book\'s last pre-match prices from the moment the event went live, with no-vig and fair closing probabilities. Use it for closing-line value (CLV): was a bet better or worse than the close? Pass sportsbook and market to read one book and one market: an answer over about 100 kB is cut to its first rows and carries a `truncated` note with the full row count. An event that has not started returns no books. Requires a Pro plan or above.',
       inputSchema: z.object({
-        event_id: z.string().describe('Event id from list_events'),
-        sportsbook: z.string().optional().describe('Book id from list_sportsbooks. Comma-separate for several.'),
+        event_id: z.string().describe('Event id from get_events'),
+        sportsbook: z.string().optional().describe('Book id from get_sportsbooks. Comma-separate for several.'),
         market: z.string().optional().describe('Market id from get_markets, e.g. "moneyline". Comma-separate for several. Matched whole against each row\'s market_type; when nothing matches, the answer lists the ids the event does carry as available_markets.'),
       }),
       annotations: READ_ONLY,
@@ -371,7 +372,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
       description: 'List futures: season-long markets such as championship, conference and division winners, MVP and other awards, and win totals. Each has an id, e.g. "nfl__super_bowl_winner", to pass to get_futures_odds or compare_futures_lines, and lists the books pricing it. Pass league or sport to scope the list. Requires an Enterprise plan.',
       inputSchema: z.object({
         league: z.string().optional().describe('League id, e.g. "nfl", "nba"'),
-        sport: z.string().optional().describe('Sport id from list_sports, e.g. "football"'),
+        sport: z.string().optional().describe('Sport id from get_sports, e.g. "football"'),
         future_type: z.string().optional().describe('TEAM, PLAYER, or UNKNOWN (the selection is neither, e.g. a conference)'),
         future_id: z.string().optional().describe('Future ids, comma-separated, to look up specific futures'),
       }),
@@ -387,7 +388,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
       inputSchema: z.object({
         future_id: z.string().optional().describe('Future id from get_futures, e.g. "nba__championship_winner". Comma-separate for several. Required unless league is given.'),
         league: z.string().optional().describe('Every future in a league, e.g. "nfl". Required unless future_id is given.'),
-        sport: z.string().optional().describe('Sport id from list_sports'),
+        sport: z.string().optional().describe('Sport id from get_sports'),
         future_type: z.string().optional().describe('TEAM, PLAYER or UNKNOWN'),
         sportsbook: z.string().optional().describe('Book ids, comma-separated, e.g. "draftkings,fanduel"'),
         team_id: z.string().optional().describe('Team ids, comma-separated, e.g. "los_angeles_lakers": only rows on those teams'),
@@ -423,7 +424,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
     {
       description: 'Find low-hold markets: the tightest lines across sportsbooks, where the combined margin of the best prices on each side (hold_percentage) is lowest. Requires a Pro plan or above.',
       inputSchema: z.object({
-        sport: z.string().optional().describe('Sport id from list_sports'),
+        sport: z.string().optional().describe('Sport id from get_sports'),
         league: z.string().optional(),
         live: z.boolean().optional().describe('Only live markets'),
         // The API caps a page at 200 rows (it clamps anything larger).

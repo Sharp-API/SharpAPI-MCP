@@ -13,16 +13,16 @@ import http from 'node:http'
 
 // [tool, arguments, route, query the API must receive]
 const CALLS = [
-  ['list_sports', {}, '/api/v1/sports', {}],
-  ['list_sportsbooks', {}, '/api/v1/sportsbooks', {}],
+  ['get_sports', {}, '/api/v1/sports', {}],
+  ['get_sportsbooks', {}, '/api/v1/sportsbooks', {}],
   // `live` and `event` are this server's argument names; the API's current
   // spellings are is_live and event_id, and those are what must be sent.
-  ['list_events', { sport: 'football', league: 'nfl', live: true, date: '2026-09-08', limit: 5 }, '/api/v1/events', { sport: 'football', league: 'nfl', is_live: 'true', date: '2026-09-08', limit: '5' }],
+  ['get_events', { sport: 'football', league: 'nfl', live: true, date: '2026-09-08', limit: 5 }, '/api/v1/events', { sport: 'football', league: 'nfl', is_live: 'true', date: '2026-09-08', limit: '5' }],
   ['get_odds', { league: 'nfl', event: 'ev1', sportsbook: 'draftkings', market: 'moneyline', live: false, limit: 5, cursor: 'c1', player_name: 'A B' }, '/api/v1/odds', { league: 'nfl', event_id: 'ev1', sportsbook: 'draftkings', market: 'moneyline', is_live: 'false', limit: '5', cursor: 'c1', player_name: 'A B' }],
   ['get_best_odds', { sport: 'football', event: 'ev1', market: 'moneyline', limit: 5 }, '/api/v1/odds/best', { sport: 'football', event_id: 'ev1', market: 'moneyline', limit: '5' }],
-  ['get_arbitrage', { league: 'nfl', min_profit: 1.5, limit: 5 }, '/api/v1/opportunities/arbitrage', { league: 'nfl', min_profit: '1.5', limit: '5' }],
-  ['get_ev', { league: 'nfl', min_ev: 2, sportsbook: 'draftkings', limit: 5 }, '/api/v1/opportunities/ev', { league: 'nfl', min_ev: '2', sportsbook: 'draftkings', limit: '5' }],
-  ['get_middles', { market: 'point_spread', min_size: 1, sort: 'quality', limit: 5 }, '/api/v1/opportunities/middles', { market: 'point_spread', min_size: '1', sort: 'quality', limit: '5' }],
+  ['find_arbitrage', { league: 'nfl', min_profit: 1.5, limit: 5 }, '/api/v1/opportunities/arbitrage', { league: 'nfl', min_profit: '1.5', limit: '5' }],
+  ['find_ev_opportunities', { league: 'nfl', min_ev: 2, sportsbook: 'draftkings', limit: 5 }, '/api/v1/opportunities/ev', { league: 'nfl', min_ev: '2', sportsbook: 'draftkings', limit: '5' }],
+  ['find_middles', { market: 'point_spread', min_size: 1, sort: 'quality', limit: 5 }, '/api/v1/opportunities/middles', { market: 'point_spread', min_size: '1', sort: 'quality', limit: '5' }],
   ['get_event_odds', { event_id: 'ev 1/x', sportsbook: 'draftkings' }, '/api/v1/events/ev%201%2Fx/odds', { sportsbook: 'draftkings' }],
   ['get_splits', { league: 'nba', sportsbook: 'consensus', limit: 200, offset: 20 }, '/api/v1/splits', { league: 'nba', sportsbook: 'consensus', limit: '200', offset: '20' }],
   ['get_leagues', { sport: 'football' }, '/api/v1/leagues', { sport: 'football' }],

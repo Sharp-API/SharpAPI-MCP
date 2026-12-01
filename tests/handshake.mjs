@@ -9,8 +9,8 @@ import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
 const EXPECTED = [
-  'list_sports', 'list_sportsbooks', 'list_events', 'get_odds',
-  'get_best_odds', 'get_arbitrage', 'get_ev', 'get_middles', 'get_event_odds',
+  'get_sports', 'get_sportsbooks', 'get_events', 'get_odds',
+  'get_best_odds', 'find_arbitrage', 'find_ev_opportunities', 'find_middles', 'get_event_odds',
   'get_splits', 'get_leagues', 'get_markets', 'get_market_types',
   'get_odds_delta', 'compare_odds', 'get_closing_lines', 'get_futures',
   'get_futures_odds', 'compare_futures_lines', 'find_low_hold',
@@ -71,7 +71,7 @@ send({
 
 const init = await waitFor(1)
 if (init.error) fail(`initialize returned an error: ${JSON.stringify(init.error)}`)
-if (init.result?.serverInfo?.name !== 'sharpapi') {
+if (init.result?.serverInfo?.name !== 'sharpapi' || init.result?.serverInfo?.title !== 'SharpAPI') {
   fail(`unexpected serverInfo: ${JSON.stringify(init.result?.serverInfo)}`)
 }
 // serverInfo.version is a literal in src/index.ts. Keep it equal to the package
