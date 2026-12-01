@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://docs.sharpapi.io/en/sdks/mcp",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@sharp-api/mcp-server",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "transport": {
         "type": "stdio"
       },

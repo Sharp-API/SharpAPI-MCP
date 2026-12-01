@@ -85,18 +85,20 @@ const init = await request({
 })
 assert.equal(init.status, 200)
 assert.equal(init.json.result.serverInfo.name, 'sharpapi')
+assert.equal(init.json.result.serverInfo.title, 'SharpAPI')
 
 const disc = modern('server/discover')
 const discover = await request({ body: disc.body, headers: { ...disc.headers, Authorization: `Bearer ${GOOD}` } })
 assert.equal(discover.status, 200)
 assert.deepEqual(discover.json.result.supportedVersions, ['2026-07-28'])
 assert.equal(discover.json.result.cacheScope, 'public')
+assert.equal(discover.json.result._meta['io.modelcontextprotocol/serverInfo'].title, 'SharpAPI')
 
 const list = modern('tools/list')
 const tools = await request({ body: list.body, headers: { ...list.headers, 'X-API-Key': GOOD } })
 assert.deepEqual(tools.json.result.tools.map((t) => t.name), [
-  'list_sports', 'list_sportsbooks', 'list_events', 'get_odds', 'get_best_odds',
-  'get_arbitrage', 'get_ev', 'get_middles', 'get_event_odds', 'get_splits',
+  'get_sports', 'get_sportsbooks', 'get_events', 'get_odds', 'get_best_odds',
+  'find_arbitrage', 'find_ev_opportunities', 'find_middles', 'get_event_odds', 'get_splits',
   'get_leagues', 'get_markets', 'get_market_types', 'get_odds_delta', 'compare_odds',
   'get_closing_lines', 'get_futures', 'get_futures_odds', 'compare_futures_lines',
   'find_low_hold', 'get_account_info',
@@ -109,7 +111,7 @@ const ok = await callTool(GOOD, 'get_odds', { player_name: 'ARG_SECRET_VALUE' },
 assert.equal(ok.status, 200)
 assert.match(ok.json.result.content[0].text, /draftkings/)
 assert.deepEqual(upstream, [{
-  url: '/api/v1/odds?player_name=ARG_SECRET_VALUE', key: GOOD, ip: '203.0.113.7', ua: 'sharpapi-mcp/0.2.1 (hosted)',
+  url: '/api/v1/odds?player_name=ARG_SECRET_VALUE', key: GOOD, ip: '203.0.113.7', ua: 'sharpapi-mcp/0.3.0 (hosted)',
 }])
 const line = JSON.parse(logs.at(-1))
 assert.deepEqual(
@@ -118,7 +120,7 @@ assert.deepEqual(
 )
 
 // A short key is never logged whole: at most half of it.
-await callTool('sk_short01', 'list_sports')
+await callTool('sk_short01', 'get_sports')
 assert.equal(JSON.parse(logs.at(-1)).key_id, 'sk_sh')
 
 // ---- get_splits reads /api/v1/splits with its arguments as the query
@@ -133,12 +135,12 @@ assert.equal(upstream.length, 1, 'a get_splits call over the 200-row cap reached
 
 // ---- no retries: one 502 is one upstream call and an error result
 upstream.length = 0
-const flaky = await callTool(FLAKY, 'list_sports')
+const flaky = await callTool(FLAKY, 'get_sports')
 assert.equal(flaky.json.result.isError, true)
 assert.equal(upstream.length, 1, 'the relay must not retry, or it multiplies a user\'s traffic')
 
 // ---- an upstream error that quotes the key back is redacted
-const echo = await callTool(ECHO, 'list_sports')
+const echo = await callTool(ECHO, 'get_sports')
 assert.ok(!echo.text.includes(ECHO), 'the key came back in a tool result')
 assert.match(echo.json.result.content[0].text, /\[redacted SHARPAPI_KEY\]/)
 
@@ -146,7 +148,7 @@ assert.match(echo.json.result.content[0].text, /\[redacted SHARPAPI_KEY\]/)
 upstream.length = 0
 // Each case is a valid tool call apart from the one defect under test, so a
 // control that stopped working would answer 200 and call the API.
-const call = modern('tools/call', { name: 'list_sports', arguments: {} }, 'list_sports')
+const call = modern('tools/call', { name: 'get_sports', arguments: {} }, 'get_sports')
 const valid = (headers = {}, extra = {}) => ({ body: call.body, headers: { ...call.headers, 'X-API-Key': GOOD, ...headers }, ...extra })
 const cases = [
   ['no credential', { body: call.body, headers: call.headers }, 401],
@@ -172,19 +174,19 @@ upstream.length = 0
 for (const l of logs) assert.ok(!l.includes(GOOD) && !l.includes('ARG_SECRET_VALUE'), `log line leaks: ${l}`)
 
 // ---- a key the API rejected is not forwarded again
-const first = await callTool(BAD, 'list_sports', {}, { 'X-Real-IP': '198.51.100.20' })
+const first = await callTool(BAD, 'get_sports', {}, { 'X-Real-IP': '198.51.100.20' })
 assert.equal(first.json.result.isError, true)
 assert.equal(upstream.length, 1)
-const again = await callTool(BAD, 'list_sports', {}, { 'X-Real-IP': '198.51.100.21' })
+const again = await callTool(BAD, 'get_sports', {}, { 'X-Real-IP': '198.51.100.21' })
 assert.equal(again.status, 401)
 assert.equal(upstream.length, 1, 'a key the API just rejected was forwarded again')
 
 // ---- rejected keys are capped per address (limit 3 here), and only for that address
-for (let i = 0; i < 3; i++) await callTool('bad key with spaces', 'list_sports', {}, { 'X-Real-IP': '198.51.100.9' })
-const capped = await callTool(GOOD, 'list_sports', {}, { 'X-Real-IP': '198.51.100.9' })
+for (let i = 0; i < 3; i++) await callTool('bad key with spaces', 'get_sports', {}, { 'X-Real-IP': '198.51.100.9' })
+const capped = await callTool(GOOD, 'get_sports', {}, { 'X-Real-IP': '198.51.100.9' })
 assert.equal(capped.status, 429)
 assert.ok(Number(capped.headers['retry-after']) > 0)
-assert.equal((await callTool(GOOD, 'list_sports', {}, { 'X-Real-IP': '198.51.100.10' })).status, 200)
+assert.equal((await callTool(GOOD, 'get_sports', {}, { 'X-Real-IP': '198.51.100.10' })).status, 200)
 
 // ---- concurrency per key (limit 1 here)
 const [a, b] = await Promise.all([callTool(GOOD, 'get_odds', { market: 'slow' }), callTool(GOOD, 'get_odds', { market: 'slow' })])

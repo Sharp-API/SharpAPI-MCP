@@ -2,6 +2,21 @@
 
 What changed in each release of `@sharp-api/mcp-server`, newest first.
 
+## 0.3.0 (2026-12-01)
+
+**Breaking change: six tools are renamed to match the hosted server at `https://mcp.sharpapi.io/mcp` and the documentation.** All 21 tools now share identical names across both servers. Assistants that read `tools/list` pick up the new names automatically; update any saved prompts or scripts that call the old names directly:
+
+- `list_sports` → `get_sports`
+- `list_sportsbooks` → `get_sportsbooks`
+- `list_events` → `get_events`
+- `get_ev` → `find_ev_opportunities`
+- `get_arbitrage` → `find_arbitrage`
+- `get_middles` → `find_middles`
+
+Also in this release:
+
+- The server now announces `title: "SharpAPI"` alongside `name: "sharpapi"` in `serverInfo`, matching the hosted server.
+
 ## 0.2.1 (2026-11-29)
 
 No change to what the server does. The text each tool shows the model is corrected, and the server is listed in the official MCP Registry.
