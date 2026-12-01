@@ -43,6 +43,7 @@ const discover = await ask(1, 'server/discover')
 assert.equal(discover.error, undefined, JSON.stringify(discover.error))
 assert.deepEqual(discover.result.supportedVersions, ['2026-07-28'])
 assert.equal(discover.result._meta['io.modelcontextprotocol/serverInfo'].name, 'sharpapi')
+assert.equal(discover.result._meta['io.modelcontextprotocol/serverInfo'].title, 'SharpAPI')
 // No change notifications: the tool list is fixed per release.
 assert.deepEqual(discover.result.capabilities.tools, { listChanged: false })
 
@@ -52,10 +53,10 @@ assert.equal(list.result.cacheScope, 'public')
 assert.ok(list.result.ttlMs > 0)
 assert.ok(list.result.tools.every((t) => t.annotations?.readOnlyHint === true), 'every tool is read-only')
 
-const call = await ask(3, 'tools/call', { name: 'list_sports', arguments: {} })
+const call = await ask(3, 'tools/call', { name: 'get_sports', arguments: {} })
 assert.match(call.result.content[0].text, /baseball/)
 assert.deepEqual(seen.map((s) => s.url), ['/api/v1/sports', '/api/v1/sports'], 'one retry after the 502')
-assert.ok(seen.every((s) => s.key === 'test-key' && s.ua === 'sharpapi-mcp/0.2.1 (stdio)'))
+assert.ok(seen.every((s) => s.key === 'test-key' && s.ua === 'sharpapi-mcp/0.3.0 (stdio)'))
 
 clearTimeout(timer)
 proc.kill()
