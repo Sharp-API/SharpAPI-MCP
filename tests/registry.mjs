@@ -24,4 +24,15 @@ assert.deepEqual(
   'the package reads its key from SHARPAPI_KEY and nothing else',
 )
 
-console.log('PASS: server.json agrees with package.json on name, package and version')
+const ALLOWED_ICON_MIME = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml', 'image/webp'])
+assert.ok(Array.isArray(server.icons) && server.icons.length > 0, 'server.json must declare at least one icon')
+for (const icon of server.icons) {
+  assert.ok(typeof icon.src === 'string' && icon.src.startsWith('https://'), `icon src must be https: ${icon.src}`)
+  assert.ok(ALLOWED_ICON_MIME.has(icon.mimeType), `unsupported icon mimeType: ${icon.mimeType}`)
+  assert.ok(Array.isArray(icon.sizes) && icon.sizes.length > 0, `icon sizes missing for ${icon.src}`)
+  for (const s of icon.sizes) {
+    assert.match(s, /^(\d+x\d+|any)$/, `invalid icon size: ${s}`)
+  }
+}
+
+console.log('PASS: server.json agrees with package.json on name, package, version and icons')
