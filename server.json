@@ -20,9 +20,21 @@
       "sizes": ["512x512"]
     },
     {
-      "src": "https://sharpapi.io/logo.svg",
+      "src": "https://raw.githubusercontent.com/Sharp-API/SharpAPI-MCP/main/assets/icon.svg",
       "mimeType": "image/svg+xml",
       "sizes": ["any"]
+    },
+    {
+      "src": "https://raw.githubusercontent.com/Sharp-API/SharpAPI-MCP/main/assets/mark-dark.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "dark"
+    },
+    {
+      "src": "https://raw.githubusercontent.com/Sharp-API/SharpAPI-MCP/main/assets/mark-light.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "light"
     }
   ],
   "version": "0.3.0",
