@@ -8,14 +8,17 @@
  *
  * Designed for stateless POST Streamable HTTP endpoints; interactive server
  * requests delivered inside a POST `text/event-stream` response are forwarded
- * incrementally as each SSE event completes.
+ * incrementally as each SSE event completes, and client JSON-RPC responses
+ * bypass the outbound request concurrency limit so open SSE streams cannot
+ * deadlock.
  *
  * Security invariants:
  *  - SHARPAPI_KEY is sent strictly in the X-API-Key header, never in URLs.
+ *  - Remote endpoints require `https://` (`http://` is permitted only on
+ *    loopback addresses for local testing); credential-bearing URLs are refused.
  *  - Redirects are refused (`redirect: 'error'`) so X-API-Key is never
  *    forwarded across origins.
- *  - Control characters in SHARPAPI_KEY and non-HTTP(S) or credential-bearing
- *    endpoint URLs are rejected before any network call.
+ *  - Control characters in SHARPAPI_KEY are rejected before any network call.
  *  - Every error string written to stdout or stderr is passed through the
  *    key redactor.
  *  - stdout carries only valid single-line JSON-RPC messages; diagnostics go
@@ -29,6 +32,18 @@ import { VERSION } from './tools.js'
 export const DEFAULT_MCP_URL = 'https://mcp.sharpapi.io/mcp'
 
 const RETRY_STATUSES = new Set([502, 503, 504])
+const SAFE_RETRY_METHODS = new Set([
+  'initialize',
+  'server/discover',
+  'ping',
+  'tools/list',
+  'resources/list',
+  'resources/read',
+  'resources/templates/list',
+  'prompts/list',
+  'prompts/get',
+])
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const MAX_ERROR_BODY_BYTES = 64 * 1024
 const MAX_RESPONSE_BODY_BYTES = 16 * 1024 * 1024
 const SAFE_HEADER_TOKEN = /^[\x21-\x7e]{1,256}$/
@@ -56,7 +71,10 @@ export function validateMcpUrl(raw: string): URL {
     throw new Error('SHARPAPI_MCP_URL is not a valid URL.')
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('SHARPAPI_MCP_URL must use https:// or http://.')
+    throw new Error('SHARPAPI_MCP_URL must use https:// (or http:// on loopback).')
+  }
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) {
+    throw new Error('SHARPAPI_MCP_URL must use https:// for remote hosts (http:// is allowed only on localhost, 127.0.0.1, or [::1]).')
   }
   if (url.username || url.password) {
     throw new Error('SHARPAPI_MCP_URL must not contain embedded credentials.')
@@ -71,17 +89,37 @@ type RpcObject = {
   jsonrpc?: unknown
   id?: string | number | null
   method?: unknown
+  result?: unknown
+  error?: unknown
   params?: Record<string, unknown>
+}
+
+function isRpcResponseObject(v: unknown): v is RpcObject {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const o = v as RpcObject
+  return 'id' in o && o.id !== undefined && !('method' in o) && ('result' in o || 'error' in o)
+}
+
+function isClientResponseMessage(msg: unknown): boolean {
+  if (Array.isArray(msg)) return msg.length > 0 && msg.every(isRpcResponseObject)
+  return isRpcResponseObject(msg)
+}
+
+function isSafeToRetry(msg: unknown): boolean {
+  const safeOne = (m: unknown) =>
+    Boolean(m && typeof m === 'object' && !Array.isArray(m) && typeof (m as RpcObject).method === 'string' && SAFE_RETRY_METHODS.has((m as RpcObject).method as string))
+  if (Array.isArray(msg)) return msg.length > 0 && msg.every(safeOne)
+  return safeOne(msg)
 }
 
 function replyIds(msg: unknown): { isBatch: boolean; ids: Array<string | number | null> } {
   if (Array.isArray(msg)) {
     const ids = msg
-      .filter((m): m is RpcObject => Boolean(m && typeof m === 'object' && 'id' in m && (m as RpcObject).id !== undefined))
+      .filter((m): m is RpcObject => Boolean(m && typeof m === 'object' && 'method' in m && 'id' in m && (m as RpcObject).id !== undefined))
       .map((m) => m.id ?? null)
     return { isBatch: true, ids }
   }
-  if (msg && typeof msg === 'object' && 'id' in msg && (msg as RpcObject).id !== undefined) {
+  if (msg && typeof msg === 'object' && 'method' in msg && 'id' in msg && (msg as RpcObject).id !== undefined) {
     return { isBatch: false, ids: [(msg as RpcObject).id ?? null] }
   }
   return { isBatch: false, ids: [] }
@@ -273,7 +311,8 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
   let sessionId = ''
   let lastProtocolVersion = ''
   let inflight = 0
-  const queue: string[] = []
+  let bypassInflight = 0
+  const queue: unknown[] = []
   let closed = false
   let resolveDone!: () => void
   const done = new Promise<void>((r) => { resolveDone = r })
@@ -297,12 +336,13 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
   }
 
   const maybeFinish = () => {
-    if (closed && inflight === 0 && queue.length === 0) resolveDone()
+    if (closed && inflight === 0 && bypassInflight === 0 && queue.length === 0) resolveDone()
   }
 
   async function postWithRetry(
     body: string,
     extraHeaders: Record<string, string>,
+    maxAttempts: number,
   ): Promise<{ resp: Response; clearTimer: () => void }> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -340,13 +380,13 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
           throw new Error('Upstream MCP endpoint redirected; redirects are refused to protect SHARPAPI_KEY')
         }
         const isTimeout = timedOut || (err instanceof Error && err.name === 'TimeoutError')
-        if (!isTimeout && attempt < attempts) {
+        if (!isTimeout && attempt < maxAttempts) {
           await backoff(attempt)
           continue
         }
         throw isTimeout ? new Error(`Upstream MCP request timed out after ${timeoutMs}ms`) : err
       }
-      if (RETRY_STATUSES.has(resp.status) && attempt < attempts) {
+      if (RETRY_STATUSES.has(resp.status) && attempt < maxAttempts) {
         clearTimer()
         await resp.body?.cancel().catch(() => {})
         await backoff(attempt)
@@ -356,22 +396,21 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
     }
   }
 
-  async function handleLine(line: string): Promise<void> {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(line)
-    } catch {
-      writeJson(jsonRpcError(null, -32700, 'Parse error'))
-      return
-    }
-    if (!parsed || typeof parsed !== 'object' || (Array.isArray(parsed) && parsed.length === 0)) {
-      writeJson(jsonRpcError(null, -32600, 'Invalid Request'))
-      return
-    }
-
+  async function handleMessage(parsed: unknown): Promise<void> {
     const { isBatch, ids } = replyIds(parsed)
     const expects = ids.length > 0
     const pendingIds = new Set<string | number | null>(ids)
+    const clearMatchedIds = (payload: unknown): number => {
+      const items = Array.isArray(payload) ? payload : [payload]
+      let matched = 0
+      for (const item of items) {
+        if (isRpcResponseObject(item) && pendingIds.has(item.id ?? null)) {
+          pendingIds.delete(item.id ?? null)
+          matched++
+        }
+      }
+      return matched
+    }
     const emitRpcError = (code: number, message: string, data?: Record<string, unknown>) => {
       if (!expects || pendingIds.size === 0) {
         writeErr(`sharpapi-mcp bridge error: ${message}`)
@@ -389,7 +428,8 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
     let resp: Response
     let clearTimer: () => void
     try {
-      const res = await postWithRetry(JSON.stringify(parsed), mcpHeaders)
+      const maxAttempts = isSafeToRetry(parsed) ? attempts : 1
+      const res = await postWithRetry(JSON.stringify(parsed), mcpHeaders, maxAttempts)
       resp = res.resp
       clearTimer = res.clearTimer
     } catch (err) {
@@ -404,6 +444,11 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
 
       if (resp.status === 202 || resp.status === 204) {
         await resp.body?.cancel().catch(() => {})
+        if (pendingIds.size > 0) {
+          emitRpcError(-32000, `Upstream MCP returned HTTP ${resp.status} without a JSON-RPC reply`, {
+            http_status: resp.status,
+          })
+        }
         return
       }
 
@@ -420,23 +465,33 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
         }
         const retryAfter = resp.headers.get('retry-after') || undefined
         let errMsg = `SharpAPI MCP returned HTTP ${resp.status}`
+        let errCode = -32000
         try {
-          const obj = JSON.parse(rawErr) as { jsonrpc?: unknown; error?: { message?: string } | string }
+          const obj = JSON.parse(rawErr) as { jsonrpc?: unknown; error?: { code?: number; message?: string } | string }
           if (obj && typeof obj === 'object' && obj.jsonrpc === '2.0' && obj.error) {
-            if (expects) {
-              pendingIds.clear()
+            if (expects && clearMatchedIds(obj) > 0) {
               writeJson(obj)
-            } else {
-              writeErr(`sharpapi-mcp bridge HTTP ${resp.status}: ${rawErr}`)
+              if (pendingIds.size > 0) {
+                emitRpcError(-32000, errMsg, {
+                  http_status: resp.status,
+                  ...(retryAfter ? { retry_after: retryAfter } : {}),
+                })
+              }
+              return
             }
-            return
+            if (typeof obj.error === 'object') {
+              if (typeof obj.error.code === 'number') errCode = obj.error.code
+              if (obj.error.message) errMsg = obj.error.message
+            }
+          } else if (typeof obj?.error === 'string' && obj.error) {
+            errMsg = obj.error
+          } else if (obj?.error && typeof obj.error === 'object' && obj.error.message) {
+            errMsg = obj.error.message
           }
-          if (typeof obj?.error === 'string' && obj.error) errMsg = obj.error
-          else if (obj?.error && typeof obj.error === 'object' && obj.error.message) errMsg = obj.error.message
         } catch {
           if (rawErr.trim()) errMsg = `${errMsg}: ${rawErr.trim().slice(0, 240)}`
         }
-        emitRpcError(-32000, errMsg, {
+        emitRpcError(errCode, errMsg, {
           http_status: resp.status,
           ...(retryAfter ? { retry_after: retryAfter } : {}),
         })
@@ -454,9 +509,7 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
             try {
               const evt = JSON.parse(payload)
               captureNegotiatedVersion(evt, reqMethod)
-              if (evt && typeof evt === 'object' && !Array.isArray(evt) && 'id' in evt && !('method' in evt)) {
-                pendingIds.delete((evt as RpcObject).id ?? null)
-              }
+              clearMatchedIds(evt)
               writeJson(evt)
             } catch {
               writeErr('sharpapi-mcp bridge ignored non-JSON SSE frame from upstream')
@@ -464,6 +517,8 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
           })
           if (truncated) {
             emitRpcError(-32000, `Upstream MCP SSE response exceeded ${MAX_RESPONSE_BODY_BYTES} bytes`)
+          } else if (pendingIds.size > 0) {
+            emitRpcError(-32000, 'Upstream MCP SSE stream ended before returning a JSON-RPC reply')
           }
         } catch (err) {
           const msg = redact(err instanceof Error ? err.message : String(err))
@@ -487,13 +542,21 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
         emitRpcError(-32000, `Upstream MCP response exceeded ${MAX_RESPONSE_BODY_BYTES} bytes`)
         return
       }
-      if (!bodyText.trim()) return
+      if (!bodyText.trim()) {
+        if (pendingIds.size > 0) {
+          emitRpcError(-32000, 'Upstream MCP returned an empty response body')
+        }
+        return
+      }
 
       try {
         const rpcResp = JSON.parse(bodyText)
         captureNegotiatedVersion(rpcResp, reqMethod)
-        pendingIds.clear()
+        clearMatchedIds(rpcResp)
         writeJson(rpcResp)
+        if (pendingIds.size > 0) {
+          emitRpcError(-32000, 'Upstream MCP response omitted a JSON-RPC reply for this request')
+        }
       } catch {
         emitRpcError(-32000, 'Upstream MCP returned malformed JSON')
       }
@@ -506,7 +569,7 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
     while (inflight < maxInflight && queue.length > 0) {
       const next = queue.shift()!
       inflight++
-      handleLine(next)
+      handleMessage(next)
         .catch((err) => {
           writeErr(`sharpapi-mcp bridge unhandled error: ${err instanceof Error ? err.message : String(err)}`)
         })
@@ -522,7 +585,33 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
   rl.on('line', (raw) => {
     const trimmed = raw.trim()
     if (!trimmed) return
-    queue.push(trimmed)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      writeJson(jsonRpcError(null, -32700, 'Parse error'))
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || (Array.isArray(parsed) && parsed.length === 0)) {
+      writeJson(jsonRpcError(null, -32600, 'Invalid Request'))
+      return
+    }
+    // Client JSON-RPC responses (e.g. replying to an interactive server request
+    // inside an open SSE stream) must bypass the request concurrency limit so
+    // saturated slots can never deadlock.
+    if (isClientResponseMessage(parsed)) {
+      bypassInflight++
+      handleMessage(parsed)
+        .catch((err) => {
+          writeErr(`sharpapi-mcp bridge unhandled response error: ${err instanceof Error ? err.message : String(err)}`)
+        })
+        .finally(() => {
+          bypassInflight--
+          maybeFinish()
+        })
+      return
+    }
+    queue.push(parsed)
     pump()
   })
   rl.on('close', () => {
