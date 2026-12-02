@@ -64,8 +64,8 @@
       "headers": [
         {
           "name": "X-API-Key",
-          "description": "Your SharpAPI key. Get a free one at https://sharpapi.io.",
-          "isRequired": true,
+          "description": "Optional SharpAPI key. Leave unset to sign in via OAuth, or get a free key at https://sharpapi.io.",
+          "isRequired": false,
           "isSecret": true
         }
       ]

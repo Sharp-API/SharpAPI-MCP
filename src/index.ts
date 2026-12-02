@@ -1,14 +1,21 @@
 #!/usr/bin/env node
 /**
  * MCP server for SharpAPI, over stdio: the `sharpapi-mcp` bin a user installs
- * and runs locally. The tools live in src/tools.ts; src/http.ts serves the
- * same factory over HTTP.
+ * and runs locally.
  *
- * Auth is `SHARPAPI_KEY` from the environment. `serveStdio` answers both
- * protocol eras on one connection: a 2025-era client that opens with
- * `initialize` and a 2026-07-28 client that opens with `server/discover`.
+ * By default this bin runs a thin stdio-to-Streamable-HTTP bridge to the hosted
+ * SharpAPI MCP endpoint (`https://mcp.sharpapi.io/mcp`), so local stdio clients
+ * immediately receive every tool, resource, prompt, and protocol update without
+ * waiting on package releases.
+ *
+ * Set `SHARPAPI_MCP_URL` to point the bridge at a custom MCP endpoint.
+ * Set `SHARPAPI_MCP_MODE=local` (or set `SHARPAPI_BASE_URL` without
+ * `SHARPAPI_MCP_URL`) to run the in-process REST tool factory instead.
+ *
+ * Auth is `SHARPAPI_KEY` from the environment.
  */
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { DEFAULT_MCP_URL, serveStdioBridge, validateMcpUrl } from './bridge.js'
 import { createSharpApiServer } from './tools.js'
 
 const apiKey = process.env.SHARPAPI_KEY
@@ -35,7 +42,21 @@ if (!apiKey) {
   process.exit(1)
 }
 
-// SHARPAPI_BASE_URL overrides the API host, for testing.
-serveStdio(() =>
-  createSharpApiServer({ apiKey, mode: 'stdio', baseUrl: process.env.SHARPAPI_BASE_URL }),
-)
+const mode = (process.env.SHARPAPI_MCP_MODE || '').trim().toLowerCase()
+const useLocal = mode === 'local' || (mode !== 'bridge' && Boolean(process.env.SHARPAPI_BASE_URL) && !process.env.SHARPAPI_MCP_URL)
+
+if (useLocal) {
+  // Local REST-backed factory (used when SHARPAPI_MCP_MODE=local or SHARPAPI_BASE_URL is set).
+  serveStdio(() =>
+    createSharpApiServer({ apiKey, mode: 'stdio', baseUrl: process.env.SHARPAPI_BASE_URL }),
+  )
+} else {
+  const mcpUrl = process.env.SHARPAPI_MCP_URL || DEFAULT_MCP_URL
+  try {
+    validateMcpUrl(mcpUrl)
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exit(1)
+  }
+  void serveStdioBridge({ apiKey, mcpUrl })
+}
