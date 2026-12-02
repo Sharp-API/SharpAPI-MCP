@@ -19,7 +19,7 @@ const EXPECTED = [
 
 const proc = spawn('node', ['dist/index.js'], {
   stdio: ['pipe', 'pipe', 'pipe'],
-  env: { ...process.env, SHARPAPI_KEY: process.env.SHARPAPI_KEY || 'test-key' },
+  env: { ...process.env, SHARPAPI_MCP_MODE: 'local', SHARPAPI_KEY: process.env.SHARPAPI_KEY || 'test-key' },
 })
 
 let stderr = ''

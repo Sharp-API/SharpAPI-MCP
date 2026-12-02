@@ -17,11 +17,11 @@ Built on the official MCP TypeScript SDK v2. It speaks the current MCP revision 
 
 ## Two ways to connect
 
-**Hosted, nothing to install.** SharpAPI runs an MCP server at `https://mcp.sharpapi.io/mcp`. Add it to your app as a remote server and send your key in an `X-API-Key` header. The [documentation](https://docs.sharpapi.io/en/sdks/mcp) has the setup for each app.
+**Hosted, nothing to install.** SharpAPI runs an MCP server at `https://mcp.sharpapi.io/mcp`. Add it to your app as a remote server (sign in via OAuth or send your key in an `X-API-Key` header). The [documentation](https://docs.sharpapi.io/en/sdks/mcp) has the setup for each app.
 
-**Local, this package.** Run `npx -y @sharp-api/mcp-server` with `SHARPAPI_KEY` set. The rest of this page is about the package.
+**Local stdio bridge, this package.** Run `npx -y @sharp-api/mcp-server` with `SHARPAPI_KEY` set. By default the CLI bridges stdio directly to `https://mcp.sharpapi.io/mcp` (override with `SHARPAPI_MCP_URL`, or set `SHARPAPI_MCP_MODE=local` for the offline local REST factory), so stdio clients automatically receive every hosted tool, resource, prompt, and protocol update with zero drift.
 
-Both read the same API with your key, under your plan, and expose the same 21 tools with identical names.
+Both authenticate with your key under your plan and serve the exact same hosted MCP surface.
 
 ## Install
 
