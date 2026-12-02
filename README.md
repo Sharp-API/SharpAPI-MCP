@@ -1,7 +1,13 @@
+<img src="./assets/icon.svg" width="56" height="56" alt="SharpAPI MCP Server" />
+
 # SharpAPI MCP Server
 
-[![npm](https://img.shields.io/npm/v/@sharp-api/mcp-server)](https://www.npmjs.com/package/@sharp-api/mcp-server)
-[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/sharp-api/sharpapi-mcp)
+[![npm](./assets/badge-npm.svg)](https://www.npmjs.com/package/@sharp-api/mcp-server)
+[![MCP Registry](./assets/badge-mcp-registry.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.Sharp-API/sharpapi-mcp)
+[![Listed on mcpservers.org](./assets/badge-mcpservers.svg)](https://mcpservers.org/servers/sharp-api/sharpapi-mcp)
+
+[![Install in Cursor](./assets/install-cursor.svg)](https://cursor.com/en/install-mcp?name=SharpAPI&config=eyJ1cmwiOiJodHRwczovL21jcC5zaGFycGFwaS5pby9tY3AifQ%3D%3D)
+[![Install in VS Code](./assets/install-vscode.svg)](https://vscode.dev/redirect/mcp/install?name=SharpAPI&inputs=%5B%7B%22type%22%3A%22promptString%22%2C%22id%22%3A%22sharpapi_key%22%2C%22description%22%3A%22SharpAPI%20API%20Key%22%2C%22password%22%3Atrue%7D%5D&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40sharp-api%2Fmcp-server%22%5D%2C%22env%22%3A%7B%22SHARPAPI_KEY%22%3A%22%24%7Binput%3Asharpapi_key%7D%22%7D%7D)
 
 MCP server for [SharpAPI](https://sharpapi.io). Exposes live sports betting odds, +EV, arbitrage, middles and betting splits as Model Context Protocol tools, for compatible AI applications to query sports betting data.
 
@@ -77,6 +83,28 @@ With the global install, call the `sharpapi-mcp` binary directly:
     "SharpAPI": {
       "command": "sharpapi-mcp",
       "env": { "SHARPAPI_KEY": "sk_your_key_here" }
+    }
+  }
+}
+```
+
+VS Code (`.vscode/mcp.json` or user MCP settings; prompts securely for your key):
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "sharpapi_key",
+      "description": "SharpAPI API Key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "SharpAPI": {
+      "command": "npx",
+      "args": ["-y", "@sharp-api/mcp-server"],
+      "env": { "SHARPAPI_KEY": "${input:sharpapi_key}" }
     }
   }
 }

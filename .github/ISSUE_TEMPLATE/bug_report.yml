@@ -1,0 +1,36 @@
+name: Bug report
+description: Report a problem with @sharp-api/mcp-server or the hosted MCP endpoint
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "**Never paste a real `SHARPAPI_KEY` or `X-API-Key` value in an issue.** Use a placeholder like `sk_...`."
+  - type: dropdown
+    id: transport
+    attributes:
+      label: How are you connecting?
+      options:
+        - Hosted server (https://mcp.sharpapi.io/mcp)
+        - Local package via npx / global install (stdio)
+        - Self-hosted Streamable HTTP (npm run start:http)
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client and version
+      placeholder: e.g. Claude Code, Claude Desktop, Cursor, VS Code, Codex
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Package and Node.js version (if running locally)
+      placeholder: e.g. @sharp-api/mcp-server 0.3.0, Node 22.14
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: Tool name, arguments used (redacted), and the error or unexpected response.
+    validations:
+      required: true

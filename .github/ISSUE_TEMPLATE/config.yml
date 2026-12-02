@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://docs.sharpapi.io/en/sdks/mcp
+    about: Setup guides and tool reference for the SharpAPI MCP server
+  - name: Support
+    url: https://sharpapi.io
+    about: Account, billing, or API key questions (or email support@sharpapi.io)
