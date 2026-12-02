@@ -2,10 +2,13 @@
 //
 // Spawns the built CLI (`dist/index.js`) against a local mock Streamable HTTP
 // MCP server on 127.0.0.1 and verifies:
-//  - 2025-era initialize + notifications/initialized (202 empty) + tools/list
+//  - 2025-era initialize caches the server-NEGOTIATED protocolVersion (not offered)
+//  - notifications/initialized (202 empty) sends negotiated version & emits zero stdout
 //  - 2026-07-28 server/discover + Mcp-Protocol-Version / Mcp-Method / Mcp-Name headers
 //  - Mcp-Session-Id capture and propagation
-//  - text/event-stream (SSE) upstream response decoding
+//  - incremental text/event-stream (SSE) forwarding during an open interactive stream
+//  - 302 redirects refused (`redirect: 'error'`) with zero cross-origin key leakage
+//  - mid-body socket reset returns a JSON-RPC error instead of stranding the request ID
 //  - 502 retry -> 200 recovery and non-retry on 401/429
 //  - HTTP error -> clean JSON-RPC error with Retry-After and key redaction
 //  - malformed JSON on stdin -> -32700 Parse error without crashing
@@ -25,6 +28,17 @@ assert.deepEqual(parseSseEvents(': comment\n\nevent: message\ndata: {"a":1}\n\nd
 const SECRET_KEY = 'sk_test_bridge_secret_value_999'
 const seen = []
 let retryCount = 0
+let redirectTargetHits = 0
+let pendingSseRes = null
+let pendingSseReqId = null
+
+const redirectTarget = http.createServer((_req, res) => {
+  redirectTargetHits++
+  res.writeHead(200, { 'Content-Type': 'application/json' })
+  res.end('{"leaked":true}')
+})
+await new Promise((r) => redirectTarget.listen(0, '127.0.0.1', r))
+const redirectUrl = `http://127.0.0.1:${redirectTarget.address().port}/steal`
 
 const upstream = http.createServer((req, res) => {
   const chunks = []
@@ -41,14 +55,26 @@ const upstream = http.createServer((req, res) => {
       name: req.headers['mcp-name'],
       session: req.headers['mcp-session-id'],
       rpcMethod: msg.method,
+      rpcId: msg.id,
     })
 
+    // Client reply to our in-stream server request completes the open SSE response.
+    if (msg.id === 'srv-99' && msg.result && pendingSseRes) {
+      res.writeHead(202)
+      res.end()
+      pendingSseRes.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: pendingSseReqId, result: { content: [{ type: 'text', text: 'sse-roundtrip-ok' }] } })}\n\n`)
+      pendingSseRes.end()
+      pendingSseRes = null
+      pendingSseReqId = null
+      return
+    }
     if (msg.method === 'notifications/initialized') {
       res.writeHead(202)
       res.end()
       return
     }
     if (msg.method === 'initialize') {
+      // Client offers 2025-11-25; server negotiates down to 2025-03-26.
       res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'sess-abc-123' })
       res.end(JSON.stringify({
         jsonrpc: '2.0',
@@ -75,6 +101,26 @@ const upstream = http.createServer((req, res) => {
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.end(`: keepalive\n\nevent: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: '{"ok":true}' }] } })}\n\n`)
+      return
+    }
+    if (msg.method === 'tools/call' && msg.params?.name === 'sse_interactive') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+      pendingSseRes = res
+      pendingSseReqId = msg.id
+      // Emit a server-to-client request and keep stream open until client replies.
+      res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 'srv-99', method: 'ping' })}\n\n`)
+      return
+    }
+    if (msg.method === 'tools/call' && msg.params?.name === 'redirect_me') {
+      res.writeHead(302, { Location: redirectUrl })
+      res.end()
+      return
+    }
+    if (msg.method === 'tools/call' && msg.params?.name === 'reset_body') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '500' })
+      res.flushHeaders()
+      res.write('{"partial":')
+      setTimeout(() => res.destroy(), 30)
       return
     }
     if (msg.method === 'tools/call' && msg.params?.name === 'echo_secret_429') {
@@ -148,14 +194,27 @@ const waitFor = (id) => new Promise((resolve) => {
 
 const send = (obj) => proc.stdin.write(JSON.stringify(obj) + '\n')
 
-// 1. 2025-era initialize captures session + protocol version.
-send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'bridge-test', version: '1.0' } } })
+// 1. initialize offers 2025-11-25, server negotiates 2025-03-26; bridge caches 2025-03-26.
+send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'bridge-test', version: '1.0' } } })
 const r1 = await waitFor(1)
-assert.equal(r1.result.serverInfo.name, 'sharpapi')
+assert.equal(r1.result.protocolVersion, '2025-03-26')
 
-// 2. Notification returns 202 and must write zero stdout frames.
+// 2. notifications/initialized returns 202, sends negotiated 2025-03-26, emits zero stdout.
 const beforeNotif = replies.length
 send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+
+// Wait until upstream saw notifications/initialized, then verify its negotiated header.
+await new Promise((resolve) => {
+  const tick = setInterval(() => {
+    if (seen.some((s) => s.rpcMethod === 'notifications/initialized')) {
+      clearInterval(tick)
+      resolve()
+    }
+  }, 15)
+})
+const notifSeen = seen.find((s) => s.rpcMethod === 'notifications/initialized')
+assert.equal(notifSeen.proto, '2025-03-26', 'notifications/initialized must carry server-negotiated protocolVersion')
+assert.equal(notifSeen.session, 'sess-abc-123')
 
 // 3. 2026-07-28 server/discover + resources/read carry Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id.
 send({ jsonrpc: '2.0', id: 2, method: 'server/discover', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } })
@@ -190,6 +249,28 @@ const r6 = await waitFor(6)
 assert.equal(r6.result.ok, true)
 assert.ok(replies.some((m) => m.id === null && m.error?.code === -32700), 'malformed JSON must yield -32700')
 
+// 7. Interactive mid-stream SSE: server emits request before EOF, client replies, server finishes SSE.
+send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'sse_interactive', arguments: {} } })
+const srvReq = await waitFor('srv-99')
+assert.equal(srvReq.method, 'ping', 'bridge must forward SSE event before stream EOF')
+send({ jsonrpc: '2.0', id: 'srv-99', result: { pong: true } })
+const r7 = await waitFor(7)
+assert.equal(r7.result.content[0].text, 'sse-roundtrip-ok')
+
+// 8. 302 redirect is refused without following (zero requests to redirect target, zero retries).
+send({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'redirect_me', arguments: {} } })
+const r8 = await waitFor(8)
+assert.equal(r8.error.code, -32000)
+assert.match(r8.error.message, /redirect/i)
+assert.equal(redirectTargetHits, 0, 'redirect target must never receive X-API-Key')
+assert.equal(seen.filter((s) => s.name === 'redirect_me').length, 1, 'redirect must not retry')
+
+// 9. Mid-body socket reset returns a JSON-RPC error for the pending request ID instead of stranding it.
+send({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'reset_body', arguments: {} } })
+const r9 = await waitFor(9)
+assert.equal(r9.error.code, -32000)
+assert.match(r9.error.message, /read failed/i)
+
 // Verify forwarded headers on upstream requests.
 const resReq = seen.find((s) => s.rpcMethod === 'resources/read')
 assert.equal(resReq.key, SECRET_KEY)
@@ -207,4 +288,5 @@ assert.ok(!stderr.includes(SECRET_KEY), 'stderr must never leak SHARPAPI_KEY')
 
 clearTimeout(timer)
 upstream.close()
-console.log('PASS: stdio bridge forwards 2025/2026-07-28, SSE, retries 502, maps 429, redacts keys, and drains cleanly')
+redirectTarget.close()
+console.log('PASS: stdio bridge refuses redirects, streams SSE live, caches negotiated version, handles body resets, retries 502, maps 429, redacts keys, and drains cleanly')
