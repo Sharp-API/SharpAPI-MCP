@@ -1,13 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
-  <defs>
-    <linearGradient id="sa-mark-light-grad" x1="64" y1="112" x2="64" y2="16" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0e7490"/>
-      <stop offset="58%" stop-color="#0891b2"/>
-      <stop offset="100%" stop-color="#06b6d4"/>
-    </linearGradient>
-  </defs>
-  <path d="M 24 102 L 64 24 L 104 102 Z" stroke="url(#sa-mark-light-grad)" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="64" cy="24" r="13.2" fill="url(#sa-mark-light-grad)"/>
-  <circle cx="24" cy="102" r="13.2" fill="url(#sa-mark-light-grad)"/>
-  <circle cx="104" cy="102" r="13.2" fill="url(#sa-mark-light-grad)"/>
+<path d="M 24 102 L 64 24 L 104 102 Z" stroke="#0891b2" stroke-width="9.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="64" cy="24" r="13.4" fill="#0891b2"/>
+<circle cx="24" cy="102" r="13.4" fill="#0891b2"/>
+<circle cx="104" cy="102" r="13.4" fill="#0891b2"/>
 </svg>
