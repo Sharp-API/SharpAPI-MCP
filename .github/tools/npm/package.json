@@ -1,0 +1,9 @@
+{
+  "name": "publish-npm-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The npm CLI that publish.yml's publish job runs, at an exact version locked with its integrity hash. Installed with: npm ci --prefix .github/tools/npm",
+  "dependencies": {
+    "npm": "11.5.1"
+  }
+}
