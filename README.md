@@ -197,7 +197,7 @@ Answers are compact JSON. Three tools read routes that return everything held fo
 
 There is no separate no-vig tool. SharpAPI does not expose de-vigged odds as its own endpoint; the fair number arrives as `fair_probability` on each `find_ev_opportunities` opportunity.
 
-The hosted server at `https://mcp.sharpapi.io/mcp` exposes the same 21 tools with identical names.
+These tools are the package's local mode (`SHARPAPI_MCP_MODE=local`). By default the package connects to the hosted server at `https://mcp.sharpapi.io/mcp`, which has all of these plus `resolve_entities`, `get_event_brief`, `get_prediction_markets`, `get_live_scores`, `get_injuries`, `get_line_movement`, `get_ev_history`, `get_opportunity_counts` and `calculate_bet_math`.
 
 ## Notes
 
