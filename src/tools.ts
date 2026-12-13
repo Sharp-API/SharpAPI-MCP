@@ -17,7 +17,7 @@ export const SERVER_NAME = 'sharpapi'
 export const SERVER_TITLE = 'SharpAPI'
 // Keep equal to package.json's version, so a client reports the release it is
 // actually running. tests/handshake.mjs checks it.
-export const VERSION = '0.3.0'
+export const VERSION = '0.4.0'
 export const DEFAULT_BASE_URL = 'https://api.sharpapi.io'
 
 /**
