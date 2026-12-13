@@ -2,6 +2,15 @@
 
 What changed in each release of `@sharp-api/mcp-server`, newest first.
 
+## 0.4.0 (2026-12-13)
+
+**The package now connects to the hosted server by default.** Run it as before (`npx -y @sharp-api/mcp-server` with `SHARPAPI_KEY` set) and it passes each request to `https://mcp.sharpapi.io/mcp`, so you get the same tools, resources, prompts and answers as the hosted server, and the two stay in step. That is 30 tools today, up from 21. The new ones are `resolve_entities`, `get_live_scores`, `get_line_movement`, `get_injuries`, `get_prediction_markets`, `get_ev_history`, `get_opportunity_counts`, `get_event_brief` and `calculate_bet_math`. Your key travels in a request header and is never shown in what the package prints.
+
+- To keep the previous behaviour, where the package calls the REST API itself with its 21 tools, set `SHARPAPI_MCP_MODE=local`. Setting `SHARPAPI_BASE_URL` without `SHARPAPI_MCP_URL` keeps it too.
+- `SHARPAPI_MCP_URL` points the package at a different address.
+- In the official MCP Registry, the hosted server's `X-API-Key` header is now optional, so apps can offer sign-in instead of asking for a key.
+- New icons and install buttons in the README.
+
 ## 0.3.0 (2026-12-01)
 
 **Breaking change: six tools are renamed to match the hosted server at `https://mcp.sharpapi.io/mcp` and the documentation.** All 21 tools now share identical names across both servers. Assistants that read `tools/list` pick up the new names automatically; update any saved prompts or scripts that call the old names directly:
