@@ -281,82 +281,90 @@ const mcpUrl = `http://127.0.0.1:${upstream.address().port}/mcp`
   })
   await new Promise((r) => retryUpstream.listen(0, '127.0.0.1', r))
 
-  const inStream = new PassThrough()
-  const outStream = new PassThrough()
-  const errStream = new PassThrough()
-  const got = new Map()
-  let outBuf = ''
-  outStream.on('data', (d) => {
-    outBuf += d.toString()
-    for (let i; (i = outBuf.indexOf('\n')) >= 0; outBuf = outBuf.slice(i + 1)) {
-      const line = JSON.parse(outBuf.slice(0, i))
-      for (const m of Array.isArray(line) ? line : [line]) if (m.id !== undefined) got.set(m.id, m)
+  // Bridges with default attempts (3), as the CLI runs them. The timeout check
+  // gets one of its own with the 1000 ms floor, so `hang` ends quickly; every
+  // other request keeps the default 30 s, so a busy machine cannot time one out.
+  const startBridge = (timeoutMs) => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const got = new Map()
+    let buf = ''
+    output.on('data', (d) => {
+      buf += d.toString()
+      for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+        const line = JSON.parse(buf.slice(0, i))
+        for (const m of Array.isArray(line) ? line : [line]) if (m.id !== undefined) got.set(m.id, m)
+      }
+    })
+    const done = serveStdioBridge({
+      apiKey: SECRET_KEY,
+      mcpUrl: `http://127.0.0.1:${retryUpstream.address().port}/mcp`,
+      timeoutMs,
+      input,
+      output,
+      errorOut: new PassThrough(),
+    })
+    return {
+      put: (m) => input.write(JSON.stringify(m) + '\n'),
+      reply: (id) => new Promise((resolve, reject) => {
+        const t0 = Date.now()
+        const tick = setInterval(() => {
+          if (got.has(id)) { clearInterval(tick); resolve(got.get(id)) }
+          else if (Date.now() - t0 > 10_000) { clearInterval(tick); reject(new Error(`no reply for id=${id}`)) }
+        }, 10)
+      }),
+      end: () => { input.end(); return done },
     }
-  })
-  const reply = (id) => new Promise((resolve, reject) => {
-    const t0 = Date.now()
-    const tick = setInterval(() => {
-      if (got.has(id)) { clearInterval(tick); resolve(got.get(id)) }
-      else if (Date.now() - t0 > 10_000) { clearInterval(tick); reject(new Error(`no reply for id=${id}`)) }
-    }, 10)
-  })
-  // Default attempts (3), as the CLI runs it; 1000 ms is the timeout floor, so `hang` ends quickly.
-  const doneP = serveStdioBridge({
-    apiKey: SECRET_KEY,
-    mcpUrl: `http://127.0.0.1:${retryUpstream.address().port}/mcp`,
-    timeoutMs: 1000,
-    input: inStream,
-    output: outStream,
-    errorOut: errStream,
-  })
-  const put = (m) => inStream.write(JSON.stringify(m) + '\n')
+  }
+  const bridge = startBridge()
+  const shortBridge = startBridge(1000)
   const toolCall = (id, name) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })
   // All at once: each request has its own key, so its own count.
   for (const [id, name] of [
     ['t1', 'closed_once'], ['t2', 'reset_once'], ['t3', 'closed_always'], ['t4', 'status_500'],
-    ['t5', 'status_503'], ['t6', 'rpc_error'], ['t7', 'tool_error'], ['t8', 'hang'],
-  ]) put(toolCall(id, name))
-  put({ jsonrpc: '2.0', id: 'm1', method: 'logging/setLevel', params: { level: 'debug' } })
-  put({ jsonrpc: '2.0', id: 'm2', method: 'ping' })
-  put([toolCall('b1', 'batch_read_only'), { jsonrpc: '2.0', id: 'b2', method: 'ping' }])
-  put([toolCall('b3', 'batch_mixed'), { jsonrpc: '2.0', id: 'b4', method: 'logging/setLevel', params: { level: 'debug' } }])
+    ['t5', 'status_503'], ['t6', 'rpc_error'], ['t7', 'tool_error'],
+  ]) bridge.put(toolCall(id, name))
+  shortBridge.put(toolCall('t8', 'hang'))
+  bridge.put({ jsonrpc: '2.0', id: 'm1', method: 'logging/setLevel', params: { level: 'debug' } })
+  bridge.put({ jsonrpc: '2.0', id: 'm2', method: 'ping' })
+  bridge.put([toolCall('b1', 'batch_read_only'), { jsonrpc: '2.0', id: 'b2', method: 'ping' }])
+  bridge.put([toolCall('b3', 'batch_mixed'), { jsonrpc: '2.0', id: 'b4', method: 'logging/setLevel', params: { level: 'debug' } }])
 
   for (const [id, name] of [['t1', 'closed_once'], ['t2', 'reset_once']]) {
-    const r = await reply(id)
+    const r = await bridge.reply(id)
     assert.equal(r.result?.content[0].text, 'answered on send 2', `${name}: a tool call whose connection dropped before any response is sent once more`)
     assert.equal(sent(name), 2)
   }
-  const t3 = await reply('t3')
+  const t3 = await bridge.reply('t3')
   assert.equal(t3.error.code, -32000)
   assert.match(t3.error.message, /SharpAPI MCP request failed/)
   assert.equal(sent('closed_always'), 2, 'a tool call is never sent a third time')
   for (const [id, name, status] of [['t4', 'status_500', 500], ['t5', 'status_503', 503]]) {
-    const r = await reply(id)
+    const r = await bridge.reply(id)
     assert.equal(r.error.data.http_status, status)
     assert.equal(sent(name), 1, `a tool call answered with HTTP ${status} is not sent again`)
   }
-  const t6 = await reply('t6')
+  const t6 = await bridge.reply('t6')
   assert.equal(t6.error.code, -32602)
   assert.equal(sent('rpc_error'), 1, 'a tool call answered with a JSON-RPC error is not sent again')
-  const t7 = await reply('t7')
-  assert.equal(t7.result.isError, true)
+  const t7 = await bridge.reply('t7')
+  assert.equal(t7.result?.isError, true)
   assert.equal(sent('tool_error'), 1, 'a tool call answered with a tool error is not sent again')
-  const t8 = await reply('t8')
+  const t8 = await shortBridge.reply('t8')
   assert.match(t8.error.message, /timed out after 1000ms/)
   assert.equal(sent('hang'), 1, 'a tool call that timed out is not sent again')
-  const m1 = await reply('m1')
+  const m1 = await bridge.reply('m1')
   assert.equal(m1.error.code, -32000)
   assert.equal(sent('logging/setLevel'), 1, 'a method outside the read-only lists is not sent again after a dropped connection')
-  const m2 = await reply('m2')
+  const m2 = await bridge.reply('m2')
   assert.equal(m2.result?.content[0].text, 'answered on send 3')
   assert.equal(sent('ping'), 3, 'a read-only protocol method keeps its three sends')
-  for (const id of ['b1', 'b2']) assert.equal((await reply(id)).result?.content[0].text, 'answered on send 2')
+  for (const id of ['b1', 'b2']) assert.equal((await bridge.reply(id)).result?.content[0].text, 'answered on send 2')
   assert.equal(sent('batch_read_only'), 2, 'a batch of a tool call and a read-only method is sent once more')
-  for (const id of ['b3', 'b4']) assert.equal((await reply(id)).error.code, -32000)
+  for (const id of ['b3', 'b4']) assert.equal((await bridge.reply(id)).error.code, -32000)
   assert.equal(sent('batch_mixed'), 1, 'a batch with a method outside the read-only lists is not sent again')
 
-  inStream.end()
-  await doneP
+  await Promise.all([bridge.end(), shortBridge.end()])
   for (const res of hung) res.destroy()
   retryUpstream.closeAllConnections()
   retryUpstream.close()
