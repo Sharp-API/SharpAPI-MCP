@@ -31,7 +31,10 @@ import { VERSION } from './tools.js'
 
 export const DEFAULT_MCP_URL = 'https://mcp.sharpapi.io/mcp'
 
+// Gateway statuses on which a SAFE_RETRY_METHODS request is sent again.
 const RETRY_STATUSES = new Set([502, 503, 504])
+// Protocol methods that only read. Each may be sent up to `attempts` times:
+// again after a dropped connection, and again after a 502/503/504.
 const SAFE_RETRY_METHODS = new Set([
   'initialize',
   'server/discover',
@@ -43,6 +46,25 @@ const SAFE_RETRY_METHODS = new Set([
   'prompts/list',
   'prompts/get',
 ])
+// Methods sent at most twice, the second time only when the first send got no
+// HTTP response at all: the connection was refused, reset or closed before a
+// status line arrived. The usual case is an idle keep-alive connection that the
+// server closes just as a request goes out; Node's fetch does not send a POST
+// again by itself, so without this the call fails. Nothing is sent again once
+// any response has arrived, whatever it says (an HTTP error status, a JSON-RPC
+// error, a tool result with isError, an answer that broke off part way): the
+// server, or a gateway in front of it, has seen the call and may have run it,
+// and part of a streamed answer may already be on stdout. Nor after a timeout:
+// the server may still be working on the call.
+//
+// A second tools/call is safe because every tool the hosted server offers is
+// read-only. tools/list marks each one readOnlyHint: true and
+// destructiveHint: false, so calling it again reads fresh data and changes
+// nothing. A tool may also be marked idempotentHint: false when its live answer
+// can differ from one call to the next; MCP gives that hint meaning only for
+// tools that are not read-only. If the server ever offers a tool that changes
+// state, this rule has to exclude it before that tool ships.
+const RETRY_ONCE_ON_DROP_METHODS = new Set(['tools/call'])
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const MAX_ERROR_BODY_BYTES = 64 * 1024
 const MAX_RESPONSE_BODY_BYTES = 16 * 1024 * 1024
@@ -53,6 +75,11 @@ export interface StdioBridgeOptions {
   mcpUrl?: string
   userAgent?: string
   timeoutMs?: number
+  /**
+   * Most sends of one request (default 3) for a SAFE_RETRY_METHODS method. A
+   * tool call gets at most two (RETRY_ONCE_ON_DROP_METHODS); any other method
+   * is sent once.
+   */
   attempts?: number
   maxInflight?: number
   input?: Readable
@@ -105,11 +132,30 @@ function isClientResponseMessage(msg: unknown): boolean {
   return isRpcResponseObject(msg)
 }
 
-function isSafeToRetry(msg: unknown): boolean {
-  const safeOne = (m: unknown) =>
-    Boolean(m && typeof m === 'object' && !Array.isArray(m) && typeof (m as RpcObject).method === 'string' && SAFE_RETRY_METHODS.has((m as RpcObject).method as string))
-  if (Array.isArray(msg)) return msg.length > 0 && msg.every(safeOne)
-  return safeOne(msg)
+/**
+ * When a request may be sent again. `attempts` counts every send, the first
+ * included. With `onGatewayStatus`, a 502/503/504 response is sent again too;
+ * without it, only a send that got no HTTP response at all.
+ */
+interface RetryPolicy {
+  attempts: number
+  onGatewayStatus: boolean
+}
+
+/** The policy for one message; for a batch, the strictest among its messages. */
+function retryPolicyFor(msg: unknown, attempts: number): RetryPolicy {
+  const methods = (Array.isArray(msg) ? msg : [msg]).map((m) =>
+    m && typeof m === 'object' && !Array.isArray(m) && typeof (m as RpcObject).method === 'string'
+      ? ((m as RpcObject).method as string)
+      : '',
+  )
+  if (methods.length > 0 && methods.every((m) => SAFE_RETRY_METHODS.has(m))) {
+    return { attempts, onGatewayStatus: true }
+  }
+  if (methods.length > 0 && methods.every((m) => SAFE_RETRY_METHODS.has(m) || RETRY_ONCE_ON_DROP_METHODS.has(m))) {
+    return { attempts: Math.min(attempts, 2), onGatewayStatus: false }
+  }
+  return { attempts: 1, onGatewayStatus: false }
 }
 
 function replyIds(msg: unknown): { isBatch: boolean; ids: Array<string | number | null> } {
@@ -342,7 +388,7 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
   async function postWithRetry(
     body: string,
     extraHeaders: Record<string, string>,
-    maxAttempts: number,
+    policy: RetryPolicy,
   ): Promise<{ resp: Response; clearTimer: () => void }> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -375,18 +421,27 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
           signal: controller.signal,
         })
       } catch (err) {
+        // fetch rejected: the send hit the timeout, met a redirect (refused by
+        // redirect: 'error'), or got no HTTP response at all, for example
+        // because the connection was refused, reset or closed before a status
+        // line. Only that last case is sent again, up to policy.attempts.
+        // fetch resolves as soon as response headers arrive; a body that
+        // breaks off after that fails later, while handleMessage reads it,
+        // and is never sent again.
         clearTimer()
         if (isRedirectError(err)) {
           throw new Error('Upstream MCP endpoint redirected; redirects are refused to protect SHARPAPI_KEY')
         }
         const isTimeout = timedOut || (err instanceof Error && err.name === 'TimeoutError')
-        if (!isTimeout && attempt < maxAttempts) {
+        if (!isTimeout && attempt < policy.attempts) {
           await backoff(attempt)
           continue
         }
         throw isTimeout ? new Error(`Upstream MCP request timed out after ${timeoutMs}ms`) : err
       }
-      if (RETRY_STATUSES.has(resp.status) && attempt < maxAttempts) {
+      // A response arrived. From here only a gateway status is sent again, and
+      // only for a method whose policy allows it.
+      if (policy.onGatewayStatus && RETRY_STATUSES.has(resp.status) && attempt < policy.attempts) {
         clearTimer()
         await resp.body?.cancel().catch(() => {})
         await backoff(attempt)
@@ -428,8 +483,7 @@ export function serveStdioBridge(opts: StdioBridgeOptions): Promise<void> {
     let resp: Response
     let clearTimer: () => void
     try {
-      const maxAttempts = isSafeToRetry(parsed) ? attempts : 1
-      const res = await postWithRetry(JSON.stringify(parsed), mcpHeaders, maxAttempts)
+      const res = await postWithRetry(JSON.stringify(parsed), mcpHeaders, retryPolicyFor(parsed, attempts))
       resp = res.resp
       clearTimer = res.clearTimer
     } catch (err) {
