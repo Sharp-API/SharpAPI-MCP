@@ -9,6 +9,9 @@
 //  - 2026-07-28 server/discover + Mcp-Protocol-Version / Mcp-Method / Mcp-Name headers
 //  - Mcp-Session-Id capture and propagation
 //  - safe read-only retries on 502 (tools/list), NO retry on tools/call 502
+//  - tools/call sent once more only when its connection closed or reset before
+//    any response; never a third time, and never after an HTTP status, a
+//    JSON-RPC error, a tool error, a broken-off answer or a timeout
 //  - interactive SSE forwarding even when maxInflight=1 is saturated (client replies bypass limit)
 //  - 302 redirects refused (`redirect: 'error'`) with zero cross-origin key leakage
 //  - mid-body socket reset, clean SSE EOF without reply, 202 on a request with ID,
@@ -223,6 +226,142 @@ const mcpUrl = `http://127.0.0.1:${upstream.address().port}/mcp`
   await doneP
 }
 
+// tools/call is sent a second time only when the first send got no HTTP
+// response (the connection closed or reset before a status line), and never a
+// third time. Any response ends it: an HTTP status, a JSON-RPC error, a tool
+// error. So does a timeout. A method outside the read-only lists is not sent
+// again after a dropped connection, a batch follows its strictest message, and
+// a read-only protocol method keeps its three sends.
+{
+  const sends = new Map()
+  const sent = (key) => sends.get(key) ?? 0
+  const hung = []
+  const retryUpstream = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      const msg = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const first = Array.isArray(msg) ? msg[0] : msg
+      const key = first.params?.name ?? first.method
+      sends.set(key, sent(key) + 1)
+      const json = (status, body) => {
+        res.writeHead(status, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
+      switch (key) {
+        case 'closed_once': // closed before any response, answered on the second send
+        case 'batch_read_only':
+          if (sent(key) === 1) return res.destroy()
+          break
+        case 'reset_once': // reset (TCP RST) before any response, answered on the second send
+          if (sent(key) === 1) return req.socket.resetAndDestroy()
+          break
+        case 'ping': // dropped twice, answered on the third send
+          if (sent(key) < 3) return res.destroy()
+          break
+        case 'closed_always':
+        case 'logging/setLevel':
+        case 'batch_mixed':
+          return res.destroy()
+        case 'status_500':
+          return json(500, { error: { message: 'internal error' } })
+        case 'status_503':
+          return json(503, { error: { message: 'unavailable' } })
+        case 'rpc_error':
+          return json(200, { jsonrpc: '2.0', id: first.id, error: { code: -32602, message: 'Unknown tool: rpc_error' } })
+        case 'tool_error':
+          return json(200, { jsonrpc: '2.0', id: first.id, result: { content: [{ type: 'text', text: 'no such event' }], isError: true } })
+        case 'hang': // never answers, so the bridge times out
+          hung.push(res)
+          return
+      }
+      const answer = (m) => ({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `answered on send ${sent(key)}` }] } })
+      json(200, Array.isArray(msg) ? msg.map(answer) : answer(msg))
+    })
+  })
+  await new Promise((r) => retryUpstream.listen(0, '127.0.0.1', r))
+
+  const inStream = new PassThrough()
+  const outStream = new PassThrough()
+  const errStream = new PassThrough()
+  const got = new Map()
+  let outBuf = ''
+  outStream.on('data', (d) => {
+    outBuf += d.toString()
+    for (let i; (i = outBuf.indexOf('\n')) >= 0; outBuf = outBuf.slice(i + 1)) {
+      const line = JSON.parse(outBuf.slice(0, i))
+      for (const m of Array.isArray(line) ? line : [line]) if (m.id !== undefined) got.set(m.id, m)
+    }
+  })
+  const reply = (id) => new Promise((resolve, reject) => {
+    const t0 = Date.now()
+    const tick = setInterval(() => {
+      if (got.has(id)) { clearInterval(tick); resolve(got.get(id)) }
+      else if (Date.now() - t0 > 10_000) { clearInterval(tick); reject(new Error(`no reply for id=${id}`)) }
+    }, 10)
+  })
+  // Default attempts (3), as the CLI runs it; 1000 ms is the timeout floor, so `hang` ends quickly.
+  const doneP = serveStdioBridge({
+    apiKey: SECRET_KEY,
+    mcpUrl: `http://127.0.0.1:${retryUpstream.address().port}/mcp`,
+    timeoutMs: 1000,
+    input: inStream,
+    output: outStream,
+    errorOut: errStream,
+  })
+  const put = (m) => inStream.write(JSON.stringify(m) + '\n')
+  const toolCall = (id, name) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } })
+  // All at once: each request has its own key, so its own count.
+  for (const [id, name] of [
+    ['t1', 'closed_once'], ['t2', 'reset_once'], ['t3', 'closed_always'], ['t4', 'status_500'],
+    ['t5', 'status_503'], ['t6', 'rpc_error'], ['t7', 'tool_error'], ['t8', 'hang'],
+  ]) put(toolCall(id, name))
+  put({ jsonrpc: '2.0', id: 'm1', method: 'logging/setLevel', params: { level: 'debug' } })
+  put({ jsonrpc: '2.0', id: 'm2', method: 'ping' })
+  put([toolCall('b1', 'batch_read_only'), { jsonrpc: '2.0', id: 'b2', method: 'ping' }])
+  put([toolCall('b3', 'batch_mixed'), { jsonrpc: '2.0', id: 'b4', method: 'logging/setLevel', params: { level: 'debug' } }])
+
+  for (const [id, name] of [['t1', 'closed_once'], ['t2', 'reset_once']]) {
+    const r = await reply(id)
+    assert.equal(r.result?.content[0].text, 'answered on send 2', `${name}: a tool call whose connection dropped before any response is sent once more`)
+    assert.equal(sent(name), 2)
+  }
+  const t3 = await reply('t3')
+  assert.equal(t3.error.code, -32000)
+  assert.match(t3.error.message, /SharpAPI MCP request failed/)
+  assert.equal(sent('closed_always'), 2, 'a tool call is never sent a third time')
+  for (const [id, name, status] of [['t4', 'status_500', 500], ['t5', 'status_503', 503]]) {
+    const r = await reply(id)
+    assert.equal(r.error.data.http_status, status)
+    assert.equal(sent(name), 1, `a tool call answered with HTTP ${status} is not sent again`)
+  }
+  const t6 = await reply('t6')
+  assert.equal(t6.error.code, -32602)
+  assert.equal(sent('rpc_error'), 1, 'a tool call answered with a JSON-RPC error is not sent again')
+  const t7 = await reply('t7')
+  assert.equal(t7.result.isError, true)
+  assert.equal(sent('tool_error'), 1, 'a tool call answered with a tool error is not sent again')
+  const t8 = await reply('t8')
+  assert.match(t8.error.message, /timed out after 1000ms/)
+  assert.equal(sent('hang'), 1, 'a tool call that timed out is not sent again')
+  const m1 = await reply('m1')
+  assert.equal(m1.error.code, -32000)
+  assert.equal(sent('logging/setLevel'), 1, 'a method outside the read-only lists is not sent again after a dropped connection')
+  const m2 = await reply('m2')
+  assert.equal(m2.result?.content[0].text, 'answered on send 3')
+  assert.equal(sent('ping'), 3, 'a read-only protocol method keeps its three sends')
+  for (const id of ['b1', 'b2']) assert.equal((await reply(id)).result?.content[0].text, 'answered on send 2')
+  assert.equal(sent('batch_read_only'), 2, 'a batch of a tool call and a read-only method is sent once more')
+  for (const id of ['b3', 'b4']) assert.equal((await reply(id)).error.code, -32000)
+  assert.equal(sent('batch_mixed'), 1, 'a batch with a method outside the read-only lists is not sent again')
+
+  inStream.end()
+  await doneP
+  for (const res of hung) res.destroy()
+  retryUpstream.closeAllConnections()
+  retryUpstream.close()
+}
+
 const proc = spawn('node', ['dist/index.js'], {
   stdio: ['pipe', 'pipe', 'pipe'],
   env: { ...process.env, SHARPAPI_KEY: SECRET_KEY, SHARPAPI_MCP_URL: mcpUrl },
@@ -330,6 +469,7 @@ send({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'reset_body'
 const r9 = await waitFor(9)
 assert.equal(r9.error.code, -32000)
 assert.match(r9.error.message, /read failed/i)
+assert.equal(seen.filter((s) => s.name === 'reset_body').length, 1, 'a tool call whose answer broke off part way is not sent again')
 
 send({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'sse_premature_eof', arguments: {} } })
 const r10 = await waitFor(10)
@@ -364,4 +504,4 @@ assert.ok(!stderr.includes(SECRET_KEY))
 clearTimeout(timer)
 upstream.close()
 redirectTarget.close()
-console.log('PASS: stdio bridge covers HTTPS policy, maxInflight response bypass, safe retries, redirects, SSE EOF, uncorrelated errors, and body resets')
+console.log('PASS: stdio bridge covers HTTPS policy, maxInflight response bypass, safe retries, the one tool-call retry after a dropped connection, redirects, SSE EOF, uncorrelated errors, and body resets')
