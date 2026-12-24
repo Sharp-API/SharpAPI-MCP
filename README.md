@@ -7,7 +7,7 @@
 [![Listed on mcpservers.org](./assets/badge-mcpservers.svg)](https://mcpservers.org/servers/sharp-api/sharpapi-mcp)
 
 [![Install in Cursor](./assets/install-cursor.svg)](https://cursor.com/en/install-mcp?name=SharpAPI&config=eyJ1cmwiOiJodHRwczovL21jcC5zaGFycGFwaS5pby9tY3AifQ%3D%3D)
-[![Install in VS Code](./assets/install-vscode.svg)](https://vscode.dev/redirect/mcp/install?name=SharpAPI&inputs=%5B%7B%22type%22%3A%22promptString%22%2C%22id%22%3A%22sharpapi_key%22%2C%22description%22%3A%22SharpAPI%20API%20Key%22%2C%22password%22%3Atrue%7D%5D&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40sharp-api%2Fmcp-server%22%5D%2C%22env%22%3A%7B%22SHARPAPI_KEY%22%3A%22%24%7Binput%3Asharpapi_key%7D%22%7D%7D)
+[![Install in VS Code](./assets/install-vscode.svg)](https://vscode.dev/redirect/mcp/install?name=SharpAPI&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fmcp.sharpapi.io%2Fmcp%22%7D)
 
 MCP server for [SharpAPI](https://sharpapi.io). Exposes live sports betting odds, +EV, arbitrage, middles and betting splits as Model Context Protocol tools, for compatible AI applications to query sports betting data.
 
@@ -45,7 +45,34 @@ npx github:Sharp-API/SharpAPI-MCP
 
 ## Configure
 
-Set `SHARPAPI_KEY` in the environment. Get a free key at <https://sharpapi.io>; the free tier serves pre-match odds from DraftKings and FanDuel with a 60-second delay, at 12 requests/min, with no card.
+### Hosted (recommended — no Node.js or API key required)
+
+Sign in with your SharpAPI account (free accounts include DraftKings and FanDuel with no card required) and connect `https://mcp.sharpapi.io/mcp`:
+
+- **Claude (Web & Desktop):** go to **Settings → Connectors** → **Add custom connector**, set Name to `SharpAPI` and Remote MCP server URL to `https://mcp.sharpapi.io/mcp`, then click **Connect** and sign in.
+- **ChatGPT:** go to **Settings → Apps & Connectors** → **Create**, set Name to `SharpAPI` and MCP Server URL to `https://mcp.sharpapi.io/mcp`, keep Authentication on **OAuth**, and sign in.
+- **Cursor / VS Code:** use the **Install in Cursor** or **Install in VS Code** badges above and sign in when prompted.
+
+Claude Code:
+
+```bash
+claude mcp add --scope user --transport http SharpAPI https://mcp.sharpapi.io/mcp
+```
+
+Then run `/mcp`, select **SharpAPI**, and choose **Authenticate**.
+
+Codex:
+
+```bash
+codex mcp add SharpAPI --url https://mcp.sharpapi.io/mcp
+codex mcp login SharpAPI
+```
+
+View or disconnect connected apps anytime at <https://sharpapi.io/dashboard/assistants>.
+
+### Local stdio bridge (API key)
+
+If your client requires stdio or you prefer an API key (requires Node.js 20 or later), set `SHARPAPI_KEY` in the environment. Get a free key at <https://sharpapi.io>; the free tier serves pre-match odds from DraftKings and FanDuel with a 60-second delay, at 12 requests/min, with no card.
 
 The key is read from the environment only. There is deliberately no way to pass it as a tool argument: tool arguments are model-generated and end up in transcripts and logs.
 
