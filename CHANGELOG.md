@@ -2,10 +2,12 @@
 
 What changed in each release of `@sharp-api/mcp-server`, newest first.
 
-## 0.4.1 (2026-12-13)
+## 0.4.1 (2026-12-26)
 
-- A tool call whose connection to the hosted server dropped before any answer came back (the connection was refused, reset or closed) is now sent once more instead of failing. Every tool on the hosted server only reads data, so a second call changes nothing. A tool call that got any answer, including an error, is not sent again, nor is one that timed out, and none is sent more than twice.
-- The README now matches the hosted server. Its tool tables list the 21 tools of local mode (`SHARPAPI_MCP_MODE=local`); the hosted server, which the package connects to by default, has those and the nine more named below the tables. The 0.4.0 README said the hosted server has the same 21 tools.
+- **Bridge resilience:** A `tools/call` whose connection to `https://mcp.sharpapi.io/mcp` is refused, reset, or closed before any response arrives is now retried once instead of failing immediately. Every tool on the hosted server is read-only; calls that receive any HTTP, JSON-RPC, or tool response — or that time out — are never retried, and no call is sent more than twice.
+- **Documentation:** Updated `README.md` to lead with hosted OAuth setup (matching `docs.sharpapi.io/en/sdks/mcp`) and reflect the hosted server's 18-tool `core` default profile and `?profile=` selector (`full`, `quant`, `dev`), while keeping the 21-tool reference scoped to `SHARPAPI_MCP_MODE=local`.
+- **Assets:** Updated the light-surface logo mark SVG to Deep Teal (`#0F5E66`) and unioned logo mark SVGs into single compound vector paths.
+- **Dependencies:** Updated `hono` from `4.13.19` to `4.13.28` in `package-lock.json`.
 
 ## 0.4.0 (2026-12-13)
 

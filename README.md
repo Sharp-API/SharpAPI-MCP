@@ -222,9 +222,9 @@ The API enforces plan requirements. The server returns API errors unchanged, inc
 
 Answers are compact JSON. Three tools read routes that return everything held for one event, with no page size: `get_event_odds`, `compare_odds` and `get_closing_lines`. For a busy game that is thousands of rows, so an answer over about 100 kB is cut to its first rows and carries a `truncated` note: which lists were cut, how many rows each kept of how many, and how to ask for less. `compare_odds` and `get_closing_lines` narrow by `market` in this server, matching the id whole against each row's `market_type`; when nothing matches, the answer lists the ids the event does carry as `available_markets`. Paginated tools are never cut: use their `limit` and cursor or offset.
 
-There is no separate no-vig tool. SharpAPI does not expose de-vigged odds as its own endpoint; the fair number arrives as `fair_probability` on each `find_ev_opportunities` opportunity.
+In local mode (`SHARPAPI_MCP_MODE=local`), there is no separate no-vig tool: the fair probability arrives as `fair_probability` on each `find_ev_opportunities` row. On the hosted server, `calculate_bet_math` handles odds conversion, devigging, EV, Kelly sizing, and hedge math directly.
 
-These tools are the package's local mode (`SHARPAPI_MCP_MODE=local`). By default the package connects to the hosted server at `https://mcp.sharpapi.io/mcp`, which has all of these plus `resolve_entities`, `get_event_brief`, `get_prediction_markets`, `get_live_scores`, `get_injuries`, `get_line_movement`, `get_ev_history`, `get_opportunity_counts` and `calculate_bet_math`.
+The 21 tools above are the package's local mode (`SHARPAPI_MCP_MODE=local`). By default, the package bridges to the hosted server at `https://mcp.sharpapi.io/mcp`, which defaults to the 18-tool `core` profile (adding `discover_catalog`, `resolve_entities`, `get_event_brief`, `get_slate_brief`, `find_opportunities`, `get_prediction_markets`, `get_live_scores`, `get_injuries`, `get_line_movement`, `calculate_bet_math`, and `search_sharpapi_docs`) and supports `?profile=full` (34 tools), `?profile=quant` (15), and `?profile=dev` (10). See the [MCP documentation](https://docs.sharpapi.io/en/sdks/mcp) for the full tool list and profile details.
 
 ## Notes
 
