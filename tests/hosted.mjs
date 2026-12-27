@@ -211,5 +211,12 @@ assert.ok(!shared.stderr.includes(GOOD))
 const noBase = start({})
 assert.equal(noBase.status, 1)
 assert.match(noBase.stderr, /SHARPAPI_BASE_URL/)
+const cleartextBase = start({ SHARPAPI_BASE_URL: 'http://remote.example' })
+assert.equal(cleartextBase.status, 1)
+assert.match(cleartextBase.stderr, /https:\/\//)
+assert.throws(
+  () => createHostedServer({ baseUrl: 'http://remote.example', allowedHosts: ['127.0.0.1'], allowedOrigins: [] }),
+  /https:\/\//,
+)
 
 console.log('PASS: hosted relay serves both eras, forwards only the caller\'s key, and refuses every abuse case')

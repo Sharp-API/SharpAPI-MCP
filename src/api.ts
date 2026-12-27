@@ -27,11 +27,53 @@ export interface ApiOptions {
   attempts?: number
   /** Called once per upstream response that arrived, with its status. */
   onStatus?: (status: number) => void
+  /** Optional custom fetch for testing. */
+  fetchFn?: typeof fetch
 }
 
 export type Params = Record<string, unknown> | undefined
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const RETRY_STATUSES = new Set([502, 503, 504])
+
+/**
+ * Validate an upstream SharpAPI endpoint URL before making any request.
+ * Remote hosts require `https://` (`http://` is permitted only on loopback for
+ * local testing); credential-bearing and key-bearing URLs are refused so
+ * `SHARPAPI_KEY` is never exposed in cleartext or URLs.
+ */
+export function validateEndpointUrl(raw: string, envName: string): URL {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`${envName} is not a valid URL.`)
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error(`${envName} must use https:// (or http:// on loopback).`)
+  }
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) {
+    throw new Error(`${envName} must use https:// for remote hosts (http:// is allowed only on localhost, 127.0.0.1, or [::1]).`)
+  }
+  if (url.username || url.password) {
+    throw new Error(`${envName} must not contain embedded credentials.`)
+  }
+  if (url.searchParams.has('api_key') || url.searchParams.has('key')) {
+    throw new Error(`${envName} must not carry an API key in the query string; use SHARPAPI_KEY.`)
+  }
+  return url
+}
+
+/** Validate the SharpAPI REST base URL before making any request. */
+export function validateBaseUrl(raw: string): URL {
+  return validateEndpointUrl(raw, 'SHARPAPI_BASE_URL')
+}
+
+export function isRedirectError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  const causeMsg = err.cause instanceof Error ? err.cause.message : String(err.cause ?? '')
+  return /redirect/i.test(err.message) || /redirect/i.test(causeMsg)
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string) {
@@ -40,6 +82,8 @@ export class ApiError extends Error {
 }
 
 export function createApi(opts: ApiOptions) {
+  const base = validateBaseUrl(opts.baseUrl)
+  const fetchFn = opts.fetchFn ?? fetch
   const attempts = Math.max(1, opts.attempts ?? 3)
   const headers: Record<string, string> = {
     'X-API-Key': opts.apiKey,
@@ -49,7 +93,10 @@ export function createApi(opts: ApiOptions) {
   if (opts.clientIp) headers['X-Real-IP'] = opts.clientIp
 
   return async function get(path: string, params?: Params): Promise<unknown> {
-    const url = new URL(path, opts.baseUrl)
+    const url = new URL(path, base)
+    if (url.origin !== base.origin) {
+      throw new Error('API request path resolved outside SHARPAPI_BASE_URL origin.')
+    }
     for (const [k, v] of Object.entries(params ?? {})) {
       if (v === undefined || v === null) continue
       url.searchParams.set(k, Array.isArray(v) ? v.join(',') : String(v))
@@ -57,8 +104,19 @@ export function createApi(opts: ApiOptions) {
     for (let attempt = 1; ; attempt++) {
       let resp: Response
       try {
-        resp = await fetch(url, { headers, signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000) })
+        resp = await fetchFn(url.toString(), {
+          headers,
+          redirect: 'error',
+          signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+        })
       } catch (err) {
+        if (isRedirectError(err)) {
+          throw new ApiError(
+            'Upstream API redirected; redirects are refused to protect SHARPAPI_KEY',
+            0,
+            'redirect_refused',
+          )
+        }
         const timedOut = err instanceof Error && err.name === 'TimeoutError'
         if (!timedOut && attempt < attempts) {
           await backoff(attempt)
