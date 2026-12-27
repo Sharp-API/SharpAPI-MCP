@@ -1,0 +1,52 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "sharpapi",
+  "version": "0.4.1",
+  "description": "Hosted SharpAPI MCP server (OAuth 2.0) with workflow skills for live sports odds, line shopping, +EV devigging, and SDK integration.",
+  "author": {
+    "name": "SharpAPI",
+    "email": "hello@sharpapi.io",
+    "url": "https://sharpapi.io"
+  },
+  "homepage": "https://docs.sharpapi.io/en/sdks/mcp",
+  "repository": "https://github.com/Sharp-API/SharpAPI-MCP",
+  "license": "MIT",
+  "keywords": [
+    "sports-odds",
+    "sports-data",
+    "live-scores",
+    "line-shopping",
+    "closing-lines",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "SharpAPI",
+        "shortDescription": "Live sports odds, line shopping, +EV, splits, and scores",
+        "longDescription": "Connect to SharpAPI's hosted MCP server for live and pre-match sports odds across 30+ sportsbooks, cross-book line comparisons, +EV and arbitrage scans, closing lines, betting splits, live scores, and injury reports, paired with workflow skills for reliable analysis and SDK integration.",
+        "developerName": "SharpAPI",
+        "category": "Data & Analytics",
+        "capabilities": [
+          "Read live and pre-match sports odds",
+          "Compare lines across sportsbooks",
+          "Scan +EV, arbitrage, middles, and low-hold markets",
+          "Inspect closing lines, line movement, scores, and injuries"
+        ],
+        "websiteURL": "https://sharpapi.io",
+        "supportURL": "https://docs.sharpapi.io/en/sdks/mcp",
+        "privacyPolicyURL": "https://sharpapi.io/privacy",
+        "termsOfServiceURL": "https://sharpapi.io/terms",
+        "defaultPrompt": [
+          "Compare tonight's NBA moneyline and spread odds across my sportsbooks.",
+          "Show the best +EV opportunities right now with freshness checks.",
+          "Give me a full event brief for tonight's marquee NFL game."
+        ],
+        "brandColor": "#0F5E66",
+        "brandColorDark": "#2DD4BF",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      }
+    }
+  }
+}

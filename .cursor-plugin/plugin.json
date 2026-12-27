@@ -1,0 +1,27 @@
+{
+  "name": "sharpapi",
+  "version": "0.4.1",
+  "description": "Real-time sports odds, line shopping, +EV, arbitrage, middles, low-hold, closing lines, betting splits, live scores, and injuries through the hosted SharpAPI MCP server.",
+  "author": {
+    "name": "SharpAPI",
+    "email": "hello@sharpapi.io"
+  },
+  "homepage": "https://docs.sharpapi.io/en/sdks/mcp",
+  "repository": "https://github.com/Sharp-API/SharpAPI-MCP",
+  "license": "MIT",
+  "keywords": [
+    "sports-odds",
+    "sports-data",
+    "live-scores",
+    "line-shopping",
+    "closing-lines",
+    "mcp"
+  ],
+  "logo": "assets/icon.svg",
+  "skills": "./plugin/skills/",
+  "mcpServers": {
+    "sharpapi": {
+      "url": "https://mcp.sharpapi.io/mcp"
+    }
+  }
+}
