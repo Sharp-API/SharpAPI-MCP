@@ -439,7 +439,7 @@ export function createSharpApiServer(opts: SharpApiServerOptions): McpServer {
     'get_account_info',
     {
       description: 'Get the account behind the API key in use: its plan (tier), rate limit, streaming allowance and the features it unlocks. Use it to check what the key can call before a tool that needs a higher plan.',
-      annotations: READ_ONLY,
+      annotations: { ...READ_ONLY, openWorldHint: false },
     },
     async () => run(() => get('/api/v1/account')),
   )

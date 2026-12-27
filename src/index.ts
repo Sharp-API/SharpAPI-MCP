@@ -15,6 +15,7 @@
  * Auth is `SHARPAPI_KEY` from the environment.
  */
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { validateBaseUrl } from './api.js'
 import { DEFAULT_MCP_URL, serveStdioBridge, validateMcpUrl } from './bridge.js'
 import { createSharpApiServer } from './tools.js'
 
@@ -43,12 +44,21 @@ if (!apiKey) {
 }
 
 const mode = (process.env.SHARPAPI_MCP_MODE || '').trim().toLowerCase()
-const useLocal = mode === 'local' || (mode !== 'bridge' && Boolean(process.env.SHARPAPI_BASE_URL) && !process.env.SHARPAPI_MCP_URL)
+const baseUrl = process.env.SHARPAPI_BASE_URL || undefined
+const useLocal = mode === 'local' || (mode !== 'bridge' && Boolean(baseUrl) && !process.env.SHARPAPI_MCP_URL)
 
 if (useLocal) {
+  if (baseUrl !== undefined) {
+    try {
+      validateBaseUrl(baseUrl)
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err))
+      process.exit(1)
+    }
+  }
   // Local REST-backed factory (used when SHARPAPI_MCP_MODE=local or SHARPAPI_BASE_URL is set).
   serveStdio(() =>
-    createSharpApiServer({ apiKey, mode: 'stdio', baseUrl: process.env.SHARPAPI_BASE_URL }),
+    createSharpApiServer({ apiKey, mode: 'stdio', baseUrl }),
   )
 } else {
   const mcpUrl = process.env.SHARPAPI_MCP_URL || DEFAULT_MCP_URL

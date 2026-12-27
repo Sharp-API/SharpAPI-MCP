@@ -26,6 +26,7 @@
  */
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
+import { isRedirectError, validateEndpointUrl } from './api.js'
 import { makeRedactor } from './redact.js'
 import { VERSION } from './tools.js'
 
@@ -65,7 +66,6 @@ const SAFE_RETRY_METHODS = new Set([
 // tools that are not read-only. If the server ever offers a tool that changes
 // state, this rule has to exclude it before that tool ships.
 const RETRY_ONCE_ON_DROP_METHODS = new Set(['tools/call'])
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const MAX_ERROR_BODY_BYTES = 64 * 1024
 const MAX_RESPONSE_BODY_BYTES = 16 * 1024 * 1024
 const SAFE_HEADER_TOKEN = /^[\x21-\x7e]{1,256}$/
@@ -91,25 +91,7 @@ export interface StdioBridgeOptions {
 
 /** Validate the hosted MCP URL before making any request. */
 export function validateMcpUrl(raw: string): URL {
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw new Error('SHARPAPI_MCP_URL is not a valid URL.')
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('SHARPAPI_MCP_URL must use https:// (or http:// on loopback).')
-  }
-  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) {
-    throw new Error('SHARPAPI_MCP_URL must use https:// for remote hosts (http:// is allowed only on localhost, 127.0.0.1, or [::1]).')
-  }
-  if (url.username || url.password) {
-    throw new Error('SHARPAPI_MCP_URL must not contain embedded credentials.')
-  }
-  if (url.searchParams.has('api_key') || url.searchParams.has('key')) {
-    throw new Error('SHARPAPI_MCP_URL must not carry an API key in the query string; use SHARPAPI_KEY.')
-  }
-  return url
+  return validateEndpointUrl(raw, 'SHARPAPI_MCP_URL')
 }
 
 type RpcObject = {
@@ -314,12 +296,6 @@ async function streamSseResponse(
     await reader.cancel().catch(() => {})
   }
   return { truncated }
-}
-
-function isRedirectError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false
-  const causeMsg = err.cause instanceof Error ? err.cause.message : String(err.cause ?? '')
-  return /redirect/i.test(err.message) || /redirect/i.test(causeMsg)
 }
 
 function backoff(attempt: number): Promise<void> {

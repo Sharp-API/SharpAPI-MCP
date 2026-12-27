@@ -25,6 +25,7 @@ import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Serv
 import { isIP } from 'node:net'
 import { hostHeaderValidation, originValidation, toNodeHandler } from '@modelcontextprotocol/node'
 import { CLIENT_INFO_META_KEY, createMcpHandler } from '@modelcontextprotocol/server'
+import { validateBaseUrl } from './api.js'
 import { createSharpApiServer } from './tools.js'
 
 export interface HostedOptions {
@@ -154,6 +155,7 @@ function readBody(req: IncomingMessage, max: number): Promise<Buffer | 'too-larg
 
 export function createHostedServer(options: HostedOptions): Server {
   const o = { ...DEFAULTS, ...options }
+  validateBaseUrl(o.baseUrl)
   const log = o.log ?? ((line: string) => process.stdout.write(line + '\n'))
   const validHost = hostHeaderValidation(o.allowedHosts)
   const validOrigin = originValidation(o.allowedOrigins)
