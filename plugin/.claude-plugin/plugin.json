@@ -1,0 +1,23 @@
+{
+  "name": "sharpapi",
+  "displayName": "SharpAPI",
+  "version": "0.4.1",
+  "description": "Hosted SharpAPI MCP server (OAuth 2.0) with workflow skills for live sports odds, line shopping, +EV devigging, and SDK integration.",
+  "author": {
+    "name": "SharpAPI",
+    "url": "https://sharpapi.io"
+  },
+  "homepage": "https://docs.sharpapi.io/en/sdks/mcp",
+  "repository": "https://github.com/Sharp-API/SharpAPI-MCP",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://sharpapi.io/privacy",
+  "keywords": [
+    "sports-odds",
+    "sports-data",
+    "live-scores",
+    "line-shopping",
+    "closing-lines",
+    "mcp"
+  ],
+  "icon": "./assets/icon.png"
+}

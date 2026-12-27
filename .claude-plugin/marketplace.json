@@ -1,0 +1,15 @@
+{
+  "name": "sharpapi",
+  "owner": {
+    "name": "SharpAPI",
+    "url": "https://sharpapi.io"
+  },
+  "description": "Official SharpAPI plugin: hosted sports odds, +EV, arbitrage, middles, and betting splits MCP server plus agent workflow skills.",
+  "plugins": [
+    {
+      "name": "sharpapi",
+      "source": "./plugin",
+      "description": "Hosted SharpAPI MCP server (OAuth 2.0) with workflow skills for line shopping, EV devigging, and SDK integration."
+    }
+  ]
+}

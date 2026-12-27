@@ -61,11 +61,26 @@ claude mcp add --scope user --transport http SharpAPI https://mcp.sharpapi.io/mc
 
 Then run `/mcp`, select **SharpAPI**, and choose **Authenticate**.
 
-Codex:
+Codex (MCP server + workflow skills plugin):
+
+```bash
+codex plugin marketplace add Sharp-API/SharpAPI-MCP
+codex plugin add sharpapi@sharpapi
+codex mcp login sharpapi
+```
+
+Or add the hosted MCP server directly without bundled skills:
 
 ```bash
 codex mcp add SharpAPI --url https://mcp.sharpapi.io/mcp
 codex mcp login SharpAPI
+```
+
+Claude Code (MCP server + workflow skills plugin, inside Claude Code):
+
+```text
+/plugin marketplace add Sharp-API/SharpAPI-MCP
+/plugin install sharpapi@sharpapi
 ```
 
 View or disconnect connected apps anytime at <https://sharpapi.io/dashboard/assistants>.
