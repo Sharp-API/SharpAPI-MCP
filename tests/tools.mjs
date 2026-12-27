@@ -91,6 +91,12 @@ async function call(name, args) {
 const list = await ask('tools/list')
 assert.deepEqual(list.result.tools.map((t) => t.name).sort(), [...TOOLS].sort())
 assert.equal(new Set(TOOLS).size, TOOLS.length, 'a tool is listed twice in CALLS')
+for (const tool of list.result.tools) {
+  assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} readOnlyHint`)
+  assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} destructiveHint`)
+  const expectedOpenWorld = tool.name !== 'get_account_info'
+  assert.equal(tool.annotations?.openWorldHint, expectedOpenWorld, `${tool.name} openWorldHint`)
+}
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
 const documented = [...readme.matchAll(/^\| `([a-z_]+)` \|/gm)].map((m) => m[1])
 assert.deepEqual([...documented].sort(), [...TOOLS].sort(), 'README.md tools table and tools/list differ')

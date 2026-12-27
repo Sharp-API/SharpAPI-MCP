@@ -13,6 +13,7 @@
  *   MCP_HOST, MCP_PORT   listen address (default 127.0.0.1:8787).
  *   SHARPAPI_KEY         must NOT be set: the relay holds no key of its own.
  */
+import { validateBaseUrl } from './api.js'
 import { createHostedServer } from './hosted.js'
 
 const env = process.env
@@ -28,6 +29,11 @@ if (env.SHARPAPI_KEY !== undefined) {
 const baseUrl = env.SHARPAPI_BASE_URL
 if (!baseUrl || !URL.canParse(baseUrl)) {
   die('SHARPAPI_BASE_URL must be the URL of the API listener this relay calls (it forwards each caller\'s address as X-Real-IP).')
+}
+try {
+  validateBaseUrl(baseUrl)
+} catch (err) {
+  die(err instanceof Error ? err.message : String(err))
 }
 const list = (v: string | undefined, fallback: string) =>
   (v ?? fallback).split(',').map((s) => s.trim()).filter(Boolean)
